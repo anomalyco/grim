@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Sync native/ from the Mac app's working repo (the laptop's ~/projects/grimoire-native, main) into this repo and push.
 # On the laptop: a fresh clone of main, `git filter-repo --to-subdirectory-filter native` (same commit ids every run),
-# bundled; here: fetched into refs/sync/native, merged into main ("Sync native", a no-op when nothing is new), pushed.
-# Only native/ paths change. Uncommitted work on either machine is never touched.
+# bundled; here: fetched into refs/sync/native, and native/ on main replaced by its native/ as one ordinary commit
+# ("Sync native <sha>", none when nothing is new), pushed. Not a merge: main allows no merge commits. native/ here only
+# ever comes from the Mac repo, so its tree is copied as is. Only native/ paths change. Uncommitted work on either
+# machine is never touched.
 # Usage: scripts/sync-native.sh [ssh-host]        (default james@100.109.145.97)
 set -euo pipefail
 
@@ -43,15 +45,19 @@ git fetch -q "$LOCAL_TMP/native.bundle" main:refs/sync/native
 
 [ "$(git ls-tree --name-only refs/sync/native)" = native ] || die "the bundle has paths outside native/"
 
-if git merge-base --is-ancestor refs/sync/native HEAD; then
+native_tree="$(git rev-parse refs/sync/native:native)"
+if [ "$(git rev-parse -q --verify HEAD:native || true)" = "$native_tree" ]; then
   echo "sync-native: nothing new (native at $(git rev-parse --short refs/sync/native))"
 else
-  echo "sync-native: merging $(git rev-list --count HEAD..refs/sync/native) commit(s)"
-  git merge --no-ff --no-edit -m "Sync native" refs/sync/native
-  changed="$(git diff --name-only HEAD^1 HEAD | grep -v '^native/' || true)"
+  echo "sync-native: syncing native/ to $(git rev-parse --short refs/sync/native)"
+  [ -z "$(git diff --cached --name-only)" ] || die "the index has staged changes; commit or unstage them first"
+  git rm -r -q --ignore-unmatch native
+  git read-tree -u --prefix=native/ "$native_tree"
+  git commit -q -m "Sync native $(git rev-parse --short refs/sync/native)"
+  changed="$(git diff --name-only HEAD^ HEAD | grep -v '^native/' || true)"
   if [ -n "$changed" ]; then
-    git reset -q --keep HEAD^1
-    die "the merge changed paths outside native/ (undone): $changed"
+    git reset -q --keep HEAD^
+    die "the sync changed paths outside native/ (undone): $changed"
   fi
 fi
 
