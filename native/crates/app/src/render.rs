@@ -23,7 +23,16 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     if let Some(e) = crate::boot::gated(app) {
         return e;
     }
-    // The root fills the window; its size is right from the first frame (Rune settles layout reads).
+    // The root fills the safe area above the software keyboard (iPad home indicator, notch, keyboard); its
+    // size is right from the first frame (Rune settles layout reads).
+    let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
+    let kb = cx.keyboard_inset();
+    // On iOS the keyboard opening (or growing) leaves the app-drawn caret above the fold: the
+    // frame poll (`input::caret_poll`) scrolls it back into view once the inset has landed.
+    if cfg!(target_os = "ios") && kb > app.kb_inset.replace(kb) + 0.01 {
+        app.kb_reveal.set(true);
+    }
+    let bottom_pad = safe_bottom.max(kb);
     let [vw, vh] = cx.layout_size("root").unwrap_or([820.0, 720.0]);
     crate::images::next_view();
     sidebar::set_window_w(vw);
@@ -49,7 +58,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     };
     // Clipped to its own area: nothing slides under the sidebar (the column squeezes down to
     // MIN_TEXT_W beside it, and wide tables or code can still be wider than that).
-    let mut root = el().key("root").w_full().h_full().fill(c(PAPER)).child(
+    let screen = col().key("screen").w_full().h_full().fill(c(PAPER)).pt(safe_top).pr(safe_right).pb(bottom_pad).pl(safe_left);
+    let mut root = el().key("root").w_full().grow(1.0).fill(c(PAPER)).child(
         col()
             .key("editor")
             .absolute(x0, 0.0)
@@ -93,12 +103,15 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     if let Some(f) = crate::find::bar(app, x0, ew, top + if demo { DEMO_H } else { 0.0 }) {
         root = root.child(f);
     }
+    for e in crate::popup::overlay(app, vw, vh, [safe_left, safe_top]) {
+        root = root.child(e);
+    }
     if let Some(t) = crate::toasts::view(app, x0, ew, vh) {
         root = root.child(t);
     }
     // kept for a workspace switch: the old view stays until the new one is ready
     *app.last_view.borrow_mut() = Some(root.clone());
-    root
+    screen.child(root)
 }
 
 /// The scrolling page: a centred surface the width of the column (hits are relative to it, so the
@@ -132,6 +145,9 @@ fn editor(app: &App, pane_w: f32) -> El {
         .w(layout::surface_w())
         .h(PAD_T + geo.height + PAD_B)
         .cursor(Cursor::Text)
+        // A finger drag selects only when it starts mostly sideways; mostly up or down pans
+        // the page (`input::surface_drag` holds a touch press until Rune decides).
+        .touch_drag_axis(true)
         .on_drag(input::surface_drag)
         .on_hover(|app: &mut App| {
             app.fold_hover = None;
@@ -149,6 +165,9 @@ fn editor(app: &App, pane_w: f32) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
+        // On iPad a downward drag over the page pulls the keyboard away (UIKit's interactive
+        // dismissal); tapping the page again brings it back to the same caret.
+        .keyboard_dismiss_mode(rune::KeyboardDismissMode::Interactive)
         .scroll_margin(CARET_MARGIN)
         .child(col().key("content").w_full().center_y().child(surface))
 }
@@ -257,7 +276,7 @@ fn loading_page(app: &App) -> El {
 /// A note with nothing to show yet (the web's `.note-pending`): a 2 pt bar in the active tint along the top of the
 /// note area, from 300 ms; it pulses (the web's slides).
 fn pending_bar(w: f32) -> El {
-    el().key("note-pending").w(w).h(2.0).fill(c(TINT_ACTIVE)).looping(rune::LoopSpec { period: 1.1, delay: 0.3, kind: rune::LoopKind::Opacity { low: 0.0, high: 1.0 } })
+    el().key("note-pending").w(w).h(2.0).fill(c(TINT_ACTIVE)).looping(rune::LoopSpec { period: 1.1, delay: 0.3, kind: rune::LoopKind::Opacity { low: 0.0, high: 1.0 }, essential: false, follow_clock: false })
 }
 
 /// No note open: the web's `showEmpty` (`.empty-state`): a muted label, a 24 pt heading, a line, and New note when
@@ -693,7 +712,8 @@ fn selection_and_caret(app: &App, geo: &Geo, marked: Option<(f32, f32, f32)>, ki
         }
     }
     let (x, t, b) = marked.unwrap_or_else(|| geo.caret(sel.head));
-    let caret = rect("caret".into(), x - 0.5, t, 2.0, b - t).ime_cursor();
+    let caret = rect("caret".into(), x - 0.5, t, 2.0, b - t);
+    let caret = if app.caret_has_ime() { caret.ime_cursor() } else { caret };
     // While the search dialog or the tree has the keys, the editor's caret doesn't blink.
     kids.at(t, if selecting || app.search.open || app.tree_focus || (app.find.open && app.find.input.focused) { caret } else { caret.fill(c(INK)).live_opacity(&app.blink) });
     if let Some(p) = app.drop_at {

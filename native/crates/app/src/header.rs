@@ -187,6 +187,7 @@ impl App {
         let authors = self.remote.is_some().then(|| self.show_authors());
         let editable = self.tree_editable() && !self.remote.as_ref().is_some_and(|r| r.read_only);
         let links = self.note_web_url(&rel).is_some();
+        self.editing = false;
         self.header_menu_open = true;
         tx.popup_menu(header_popup(history, authors, editable, links), "doc-more", move |app: &mut App, picked, tx| {
             app.header_menu_open = false;
@@ -318,7 +319,7 @@ fn gh_source(url: String, rel: &str) -> El {
         .cursor(rune::Cursor::Pointer)
         .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
             if d.phase == Phase::Down {
-                app.launch(&url);
+                app.launch(&url, tx);
                 app.handled(tx);
             }
         })
@@ -390,7 +391,11 @@ pub fn view(app: &App, w: f32) -> El {
         }
         r = r.child(ps);
     }
-    r.child(crate::voice::ui::mic_button(app)).child(more_button(app.header_menu_open))
+    #[cfg(not(target_os = "ios"))]
+    {
+        r = r.child(crate::voice::ui::mic_button(app));
+    }
+    r.child(more_button(app.header_menu_open))
 }
 
 #[cfg(test)]

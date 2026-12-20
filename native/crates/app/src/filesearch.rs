@@ -119,6 +119,7 @@ impl App {
         if self.root.is_none() || self.dialog.is_some() {
             return;
         }
+        self.editing = false;
         if self.search.open {
             self.search.input.anchor = 0;
             self.search.input.focus = self.search.input.text.len();
@@ -139,7 +140,7 @@ impl App {
     pub fn close_search(&mut self) {
         self.search.open = false;
         self.search.input.focused = false;
-        self.search.input.preedit = None;
+        self.search.input.cancel_composition();
     }
 
     /// Open the `i`th row's note: the dialog closes and the editor has the keys.

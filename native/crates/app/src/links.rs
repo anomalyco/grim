@@ -236,7 +236,7 @@ impl App {
         match resolve_in(raw, self.path.as_deref(), self.root.as_deref(), list.as_deref()) {
             Target::External(url) => {
                 if !self.open_app_link(&url, tx) {
-                    self.launch(&url);
+                    self.launch(&url, tx);
                 }
             }
             Target::Heading(frag) => self.goto_heading(&frag, tx),
@@ -253,9 +253,9 @@ impl App {
                 // another file of a remote folder: the server's copy, in the browser (the web opens it raw)
                 Some(r) => {
                     let url = crate::rimages::raw_url(&r.api.server, r.id(), &self.rel(&path));
-                    self.launch(&url);
+                    self.launch(&url, tx);
                 }
-                None => self.launch(&path.to_string_lossy()),
+                None => self.launch(&path.to_string_lossy(), tx),
             },
             Target::Missing(rel) => {
                 self.record(format!("missing {rel}"));
@@ -406,16 +406,39 @@ impl App {
         tx.scroll_to_y("scroll", (PAD_T + top - CARET_MARGIN).max(0.0));
     }
 
+    /// Open `url` in the system browser: `/usr/bin/open` (or the test's `opener`) on the Mac,
+    /// `Tx::open_url` (UIKit) on iOS.
+    pub(crate) fn open_browser(&mut self, url: &str, tx: &mut Tx) -> Result<(), String> {
+        #[cfg(target_os = "ios")]
+        {
+            tx.open_url(url).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let _ = tx;
+            (self.opener)(url)
+        }
+    }
+
     /// `open` an http(s)/mailto URL or a file with its default app; headless runs only record it.
-    pub(crate) fn launch(&mut self, what: &str) {
+    /// On iOS URLs open through UIKit (`Tx::open_url`), which only handles web and mail links.
+    pub(crate) fn launch(&mut self, what: &str, tx: &mut Tx) {
         self.record(format!("open {what}"));
         if self.headless {
             return;
         }
-        match std::process::Command::new("/usr/bin/open").arg(what).spawn() {
-            // reaped off the main thread
-            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-            Err(e) => eprintln!("grimoire: open {what}: {e}"),
+        #[cfg(target_os = "ios")]
+        if let Err(e) = tx.open_url(what) {
+            self.record(format!("open {what}: {e}"));
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let _ = tx;
+            match std::process::Command::new("/usr/bin/open").arg(what).spawn() {
+                // reaped off the main thread
+                Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+                Err(e) => eprintln!("grimoire: open {what}: {e}"),
+            }
         }
     }
 

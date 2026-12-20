@@ -14,7 +14,13 @@ static KEYS: OnceLock<Arc<KeyTable>> = OnceLock::new();
 
 /// Build the table (call once, before the first editor).
 pub fn init(headless: bool) {
+    #[cfg(target_os = "ios")]
+    let _ = headless;
     let arg = rune::extra_args().iter().find_map(|a| a.strip_prefix("--key-bindings=").map(PathBuf::from));
+    // `~/Library/KeyBindings/DefaultKeyBinding.dict` is a Mac convention; iOS uses the standard table.
+    #[cfg(target_os = "ios")]
+    let user = arg;
+    #[cfg(not(target_os = "ios"))]
     let user = arg.or_else(|| {
         let home = std::env::var_os("HOME").filter(|_| !headless)?;
         Some(Path::new(&home).join("Library/KeyBindings/DefaultKeyBinding.dict"))
@@ -36,10 +42,18 @@ pub fn load(t: &mut KeyTable, p: &Path) -> Result<usize, String> {
         Ok(n) => return Ok(n),
         Err(e) => e,
     };
-    let out = std::process::Command::new("plutil").args(["-convert", "json", "-o", "-"]).arg(p).output();
-    match out {
-        Ok(o) if o.status.success() => t.add_dict(&String::from_utf8_lossy(&o.stdout)),
-        _ => Err(text_err),
+    #[cfg(target_os = "ios")]
+    {
+        let _ = p;
+        Err(text_err)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let out = std::process::Command::new("plutil").args(["-convert", "json", "-o", "-"]).arg(p).output();
+        match out {
+            Ok(o) if o.status.success() => t.add_dict(&String::from_utf8_lossy(&o.stdout)),
+            _ => Err(text_err),
+        }
     }
 }
 

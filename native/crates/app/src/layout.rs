@@ -19,10 +19,7 @@ use editor_core::layout::DisplayMap;
 use editor_core::reveal::RevealMap;
 use crate::rimages::Base;
 use editor_core::{BlockType, Bounds, CellAlign, Doc, ImageView, InlineType, LinePart, LineView, Rect, SegKind, SegView, TokenKind};
-use parley::Layout;
-use parley::editing::{Cursor, Selection};
-use parley::layout::Affinity;
-use rune::text::{Ink, RichLayoutOptions, TextSystem};
+use rune::text::{Affinity, BrokenParagraph, Cursor, RichLayoutOptions, TextSystem, range_boxes};
 use rune::{Color, Span, TextStyle};
 
 use crate::highlight::LineHl;
@@ -147,7 +144,7 @@ impl Shaper {
     }
 
     /// `max_w` in points (a `rich()` element's width: Rune wraps it at that many device px).
-    fn layout(&mut self, text: &str, spans: &[Span], style: TextStyle, scale: f32, max_w: Option<f32>) -> Rc<Layout<Ink>> {
+    fn layout(&mut self, text: &str, spans: &[Span], style: TextStyle, scale: f32, max_w: Option<f32>) -> Rc<BrokenParagraph> {
         // a word longer than the width breaks anywhere (the web's `overflow-wrap: anywhere`); one layout for drawing,
         // carets, hits and selection. Code lines have no width: they never wrap.
         self.text.layout_rich_with(text, spans, style, scale, max_w.map(|w| w * scale), RichLayoutOptions::new().wrap_anywhere())
@@ -185,7 +182,7 @@ pub struct Piece {
     /// Display -> raw, with hit affinity (editor-core's `DisplayMap`).
     map: DisplayMap,
     r2d: Vec<usize>,
-    pub layout: Rc<Layout<Ink>>,
+    pub layout: Rc<BrokenParagraph>,
     pub h: f32,
     /// Unwrapped content width.
     pub natural_w: f32,
@@ -255,11 +252,7 @@ impl Piece {
             return Vec::new();
         }
         let s = self.scale;
-        let sel = Selection::new(
-            Cursor::from_byte_index(&self.layout, da, Affinity::Downstream),
-            Cursor::from_byte_index(&self.layout, db, Affinity::Upstream),
-        );
-        sel.geometry(&self.layout)
+        range_boxes(&self.layout, da, db, false)
             .into_iter()
             .map(|(bb, _)| {
                 [
@@ -1974,7 +1967,6 @@ mod tests {
     /// ends, and a hit at its middle lands on one of them.
     #[test]
     fn carets_and_hits_land_on_the_glyphs_rune_draws() {
-        use parley::Cluster;
         use rune::render::{KIND_GLYPH, KIND_IMAGE};
         let (fonts, sans, mono) = crate::app_fonts();
         let _ = FONTS.set(Fonts { list: &[], sans: "Inter", mono: "Inter" });
@@ -2010,7 +2002,7 @@ mod tests {
                     expected.push(key(q.rect));
                     // the glyph between the carets at its cluster's ends, and a hit on it at one of them
                     let b = q.byte as usize;
-                    let Some(cl) = Cluster::from_byte_index(&p.layout, b) else { continue };
+                    let Some(cl) = p.layout.cluster_at_byte(b) else { continue };
                     let r = cl.text_range();
                     let x = |i: usize, aff| Cursor::from_byte_index(&p.layout, i, aff).geometry(&p.layout, 1.0).x0 as f32 + e.rect[0] * s;
                     let (x0, x1) = (x(r.start, Affinity::Downstream), x(r.end, Affinity::Upstream));

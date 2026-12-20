@@ -303,7 +303,7 @@ impl App {
             }
             Some("open-browser") => {
                 let Some(url) = self.note_web_url(rel) else { return };
-                if let Err(e) = (self.opener)(&url) {
+                if let Err(e) = self.open_browser(&url, tx) {
                     self.show_error(format!("Couldn't open the browser: {e}"));
                 }
             }

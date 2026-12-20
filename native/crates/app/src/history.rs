@@ -108,6 +108,10 @@ impl App {
         if let Some(rem) = &self.remote {
             return Ok(Target { source: Source::Remote { api: ApiKey { server: rem.api.server.clone() }, id: rem.id().to_string() }, path: rel, read_only: rem.read_only });
         }
+        // iOS has no git binary: only remote histories (the server's) are available there.
+        if cfg!(target_os = "ios") {
+            return Err("History needs Git, which isn't available on this device");
+        }
         if !in_git_repo(root) {
             return Err("This workspace isn't a Git repository");
         }
@@ -130,6 +134,7 @@ impl App {
         if self.history_target().is_err() {
             return;
         }
+        self.editing = false;
         self.history.open = true;
         self.history_retarget(tx);
         self.history_refresh(tx);

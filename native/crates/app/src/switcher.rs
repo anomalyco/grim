@@ -71,6 +71,7 @@ impl App {
         }
         self.close_search();
         self.marked = None;
+        self.editing = false;
         self.switcher.account_open = false;
         self.switcher.open = true;
         self.switcher.kb = None;

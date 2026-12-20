@@ -695,7 +695,7 @@ fn welcome_body(title: &str, w: f32) -> Vec<El> {
         .color(c(INK))
         .w(w)
         .link(rune::Link::new(range, SELF_HOST_URL))
-        .on_link(|app: &mut App, url: &str, _tx: &mut Tx| app.launch(url));
+        .on_link(|app: &mut App, url: &str, tx: &mut Tx| app.launch(url, tx));
     vec![
         p(format!("Your notes live in “{title}”."), "welcome-where", w),
         // the key warning: the whole line bold

@@ -106,6 +106,11 @@ impl App {
 
     /// After every update: the gate, and the cache's disk write (debounced).
     pub fn after_update(&mut self, tx: &mut Tx) {
+        if self.dialog.is_some() && cfg!(target_os = "ios") {
+            // a dialog takes the keys: its field gets the soft keyboard, or none does
+            self.editing = false;
+            self.marked = None;
+        }
         self.settle_gate(tx);
         self.schedule_disk_flush();
     }

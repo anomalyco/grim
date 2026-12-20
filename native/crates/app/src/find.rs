@@ -150,7 +150,7 @@ impl App {
         }
         self.find.open = false;
         self.find.input.focused = false;
-        self.find.input.preedit = None;
+        self.find.input.cancel_composition();
     }
 
     /// Next (`1`) or previous (`-1`) match, wrapping; it scrolls into view. With the bar closed (⌘G after

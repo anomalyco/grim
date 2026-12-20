@@ -21,6 +21,10 @@ scripts/install.sh                           # ~/Applications/Grim.app (quits an
 scripts/install-beta.sh                      # Grim Beta (staging): builds, installs ~/Applications/Grim Beta.app, relaunches only it
 ```
 
+**iPad:** the same crate builds as an iOS static library behind a tiny UIKit host in `native/ios/`
+(`ios/build.sh sim --run`, `ios/build.sh device`); see [ios.md](ios.md) for the build, what is Mac-only
+(voice, git, plutil, `/usr/bin/open`), the soft-keyboard and touch handling, and the in-window menus.
+
 **The name.** The app is called **Grim** (it was Grimoire until 2026-10-30): `CFBundleName` and
 `CFBundleDisplayName`, the app menu, window titles, dialogs and `Grim.app`. What identifies the app and its
 data kept the old name, so a sign-in, workspaces and caches carry over from Grimoire.app: the bundle id
@@ -93,11 +97,12 @@ for a workspace.
 
 | file | what it does |
 |---|---|
-| `main.rs` | `App` state (the `Editor`, path, caret blink `Live`, saver, IME marked text; the notes folder, its tree, collapsed folders, the search dialog's state, the sidebar choice), `open_note` / `new_note` / `refreshed`, the 2 s refresh thread, fonts (the Inter 4.1 faces in `assets/fonts`, italics included, plus Menlo read from `/System/Library/Fonts`), `AppSpec` with the note's name in the window title, scenes, autosave on close, and `ApplePressAndHoldEnabled = NO` registered at startup |
-| `layout.rs` | Text layout through Rune's own `TextSystem::layout_rich` (a thread-local `TextSystem` built from the app's fonts and families, as Rune's runtime builds its: the same layouts, cached the same way, at device scale), so there is no copy of Rune's Parley code to keep in step. Turns each `LineView` into a `LineGeo` of `Piece`s (one per line, one per cell in tables), whose display text leaves hidden segments out, with display ↔ raw byte maps (`DisplayMap` from editor-core for hits, resolving the click's affinity next to hidden markers; `r2d` for carets). Block tokens become gutter slots (`Tok`). Implements editor-core's `Layout` (`caret_rect`, `hit_test`, `bounds`, `table_cell_at`, `line_mid_y`, `image_at`, `adjacent_line_y` from each line's visual rows: Parley line metrics merged across table cells, image bands, rule/collapsed lines as one row), plus selection rects and `splice_marked` (IME text drawn into the caret's piece). Holds the column width and viewport height of the last view (`set_viewport`, `col_w`, `view_h`) |
+| `main.rs`, `lib.rs` | `lib.rs` has `App` state (the `Editor`, path, caret blink `Live`, saver, IME marked text; the notes folder, its tree, collapsed folders, the search dialog's state, the sidebar choice, iOS editing/keyboard state and the open in-window popup menu), `build_app` (`AppSpec`: note name in the window title, scenes, fonts, iOS `poll`, `on_ime`, `on_popup_menu`, app menu items), `run`, and on iOS `grim_ios_create_view` (`rune::ios::view_app`); `main.rs` is the thin desktop binary (`grimoire::run()`). Also `open_note` / `new_note` / `refreshed`, the 2 s refresh thread, fonts (the Inter 4.1 faces in `assets/fonts`, italics included, plus Menlo read from `/System/Library/Fonts`), autosave on close, and `ApplePressAndHoldEnabled = NO` registered at startup |
+| `layout.rs` | Text layout through Rune's own `TextSystem::layout_rich_with` / `BrokenParagraph` (a thread-local `TextSystem` built from the app's fonts and families, as Rune's runtime builds its: the same layouts, cached the same way, at device scale), so there is no copy of Rune's text layout code to keep in step. Turns each layout line into a `LineGeo` of `Piece`s (one per line, one per cell in tables), whose display text leaves hidden segments out, with display ↔ raw byte maps (`DisplayMap` from editor-core for hits, resolving the click's affinity next to hidden markers; `r2d` for carets). Block tokens become gutter slots (`Tok`). Implements editor-core's `Layout` (`caret_rect`, `hit_test`, `bounds`, `table_cell_at`, `line_mid_y`, `image_at`, `adjacent_line_y` from each line's visual rows: line metrics merged across table cells, image bands, rule/collapsed lines as one row), plus selection rects and `splice_marked` (IME text drawn into the caret's piece). Holds the column width and viewport height of the last view (`set_viewport`, `col_w`, `view_h`) |
 | `files.rs` | Scanning the folder (`.md`/`.markdown`, skipping hidden folders and `node_modules`, folders without notes left out; symlinked notes followed, symlinked folders not; folders first, then by name) with a fingerprint of paths, sizes and mtimes taken in tree order; the tree's rows (collapsed folders, filter); the filter match (the web app's: each term in the path, or loosely in order in the name); `Untitled N.md` names |
 | `sidebar.rs` | The sidebar view (below) and its handlers: row presses, Cmd-\ toggle, the tree's keys |
 | `header.rs` | The note's header (the web's `.doc-header`): breadcrumb, the save status, the people in the note (avatars), the ⋯ menu (History, Authors, Rename…, Delete…, Copy Link, Open in Browser) |
+| `popup.rs` | In-window pop-up menus where Rune has no native ones (iPadOS): `on_popup_menu` stores Rune's `PopupMenuRequest` in `App::menu`, `overlay` draws the items and backdrop, picking/dismissing calls `Tx::resolve_popup_menu` |
 | `history.rs` | The history drawer (the web's `history.ts`): versions, a version's diff or text, Restore; the server's endpoints or `git` for a local folder |
 | `authors.rs` | Line authors: `LineAuthors` (the room's `blame`, following the text), `marks` (the web's `authorMarks`), the margin's names |
 | `filesearch.rs` | The "Search files" dialog (⌘P): `rank` (the web's `rankFiles`), its keys, its view, the sidebar's search button |
@@ -791,7 +796,7 @@ Pierre's [`@pierre/highlights`](https://www.npmjs.com/package/@pierre/highlights
 - **Drawing:** `layout::build` asks `highlight::highlight(src, views)` for each code line's token
   ranges (raw byte ranges; tokens drawn like plain text are left out) and `make_piece` adds a
   span per token (colour, `italic`, weight 700 for `bold`) after the line's own, mapped through
-  `r2d` (a tab's four spaces stay in its token). The spans go into the same Parley layout the
+  `r2d` (a tab's four spaces stay in its token). The spans go into the same Rune text layout the
   carets, hits and selections use and that Rune paints, so they always agree; colour isn't part
   of the layout cache key. Menlo's italic, bold and bold italic faces have the regular face's
   advances (`layout::tests::menlo_styles_share_advances`), so glyph positions don't move.

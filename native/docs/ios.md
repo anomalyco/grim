@@ -1,0 +1,93 @@
+# Grim on iPad (iOS)
+
+The same `crates/app` (Rune + `editor-core`) builds as a static library for iOS and runs inside a
+small UIKit host (`ios/App`), with Rune's iOS shell (`RuneView`) hosting a Metal-backed view.
+There is no separate UI.
+
+## Building and running
+
+```sh
+# once: Rust iOS targets (Xcode's iOS SDK is also needed)
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+ios/build.sh sim --run     # build the simulator slice + Grim.app, install and launch on a booted iPad Simulator
+ios/build.sh device        # build the device slice + unsigned Grim.app (sign in Xcode to run on an iPad)
+ios/build.sh all           # both slices in one RuneView.xcframework, both apps
+ios/build.sh sim --release # Release instead of Debug (debug Rune static libs are multi-GB)
+```
+
+`ios/build.sh` runs `cargo build -p grimoire --lib --target aarch64-apple-ios[-sim]`, copies Rune's
+Swift package from the Rune checkout (`RUNE_DIR`, default `worktrees/rune-dev` beside `native/`,
+the same checkout `crates/app/Cargo.toml` points at) to `ios/RuneView/`, wraps
+`target/<triple>/<profile>/libgrimoire.a` + `ios/include` in `ios/RuneView/RuneView.xcframework`,
+and builds `ios/App/Grim.xcodeproj` (generated from `ios/App/project.yml` by XcodeGen; the
+project is committed). `ios/RuneView/` and `ios/build/` are generated and gitignored.
+
+The app exports one C function from Rust:
+
+```rust
+#[cfg(target_os = "ios")]
+pub extern "C" fn grim_ios_create_view() -> *mut std::ffi::c_void   // src/lib.rs
+```
+
+which calls `rune::ios::view_app(build_app())` and returns a `RuneView *` (`ios/include/GrimRune.h`).
+`ios/App/HostController.swift` puts that view in `RuneViewController`; `RuneViewController` handles
+lifecycle pause/resume, safe areas, the software-keyboard inset and the document picker. The app is
+`co.anoma.grimoire.ios`, displays as **Grim**, is iPad-first (`TARGETED_DEVICE_FAMILY` 1,2, all
+orientations on iPad), shares files in place (`UIFileSharingEnabled`), and hides the status bar.
+
+## What is different on iOS
+
+- **No subprocesses, no Mac-only bits.** `voice` sessions (`src/voice/`) are compiled out
+  (`src/voice_ios.rs` is a stub; `str0m`/`avf` deps are `cfg(not(target_os = "ios"))`, and `rune`
+  on iOS omits `native-file-dialog` because `Tx::open_folder` is the UIKit document picker).
+  `gitsync` doesn't run `git`: local folders are plain note folders on iOS (no first-run Git dialog,
+  no auto-commits); `history` has only the remote (server) source. `keys` skips
+  `~/Library/KeyBindings`; `plutil` conversion for XML/binary key-binding plists is Mac-only.
+  `remote::open_browser` and `links::launch` use `Tx::open_url` (UIKit opens `http(s)`/`mailto`) instead
+  of `/usr/bin/open`. In `remote::start_connect` the main-thread `Tx::open_url` is called and waited on
+  from the connect thread (UIKit must run on the main thread).
+- **Pop-up menus are in-window** (`src/popup.rs`). Rune has no native pop-up menus on iOS, so the app
+  registers `App::on_popup_menu` (in-window fallback): `Tx::popup_menu` (the header's ⋯, a row's ⋯)
+  delivers a `PopupMenuRequest`, stored in `App::menu`; `popup::overlay` draws it in the workspace with
+  a backdrop, and a pick/dismiss answers with `Tx::resolve_popup_menu`. On macOS the native menus are
+  used as before. A row's menu opens by long-press (Rune's touch secondary press), the header's by
+  tapping ⋯.
+- **The software keyboard follows `El::ime_cursor`.** Rune opens the iOS keyboard while a live
+  `El::ime_cursor` element exists and no `RuneTextInput` field is focused. Grim draws the editor itself,
+  so the caret element (`render.rs` `selection_and_caret`) carries `.ime_cursor()` only while
+  `App::caret_has_ime()` is true: `App::editing` and no field/dialog/search/tree/rename holds the keys.
+  `editing` starts false on iOS (true elsewhere), is set by a tap on the page, typing
+  (`on_key`/`pencil_press`/`new_note`) and cleared when leaving the page (`open_note`, sidebar row,
+  search, switcher/account menu, header menu, history, dialogs) and when the input method reports
+  `Ime::Disabled` (interactive keyboard dismissal / Hide Keyboard), so a later tap re-opens the keyboard
+  by re-creating the caret target.
+- **Caret reveal when the keyboard opens.** Rune's own `follow_caret` only targets focused fields, not
+  an app-drawn `ime_cursor` caret, so `render::view` records the keyboard inset (`App::kb_inset`) and,
+  when it grows (or a tap/typing asks for it, `App::kb_reveal`), `App::caret_poll` (the iOS-only
+  `AppSpec::poll` hook) calls `Tx::scroll_into_view("caret")` once the inset has landed.
+- **Touch on the page** (`render.rs` `"surface"`: `.touch_drag_axis(true)`, `input::surface_drag`):
+  a finger that moves mostly up/down pans the page (Rune cancels the `on_drag` gesture at the slop);
+  one that moves mostly sideways drags the surface and selects text. `surface_drag` holds a touch press
+  (`App::touch_press`) until the gesture resolves, so scrolling never moves the caret or opens the
+  keyboard, and a tap places the caret (or selects a word/line on double/triple tap) on lift. Mouse
+  drags take the old path.
+- **Keyboard dismissal**: the page scroll viewport uses `KeyboardDismissMode::Interactive`; dragging
+  down over the keyboard's top edge pulls it away, and the caret flips back to non-editing via
+  `Ime::Disabled`.
+- **Fonts and text layout** are Rune's across platforms: `layout.rs` uses `rune::text::TextSystem`
+  (`layout_rich_with`, `BrokenParagraph`, `range_boxes`); `sysfont.rs` still gets San Francisco and its
+  italic from CoreText. The checks against CoreText run on macOS only (`cargo test`), where the voice
+  dependency `str0m` → `apple-cryptokit-rs` currently needs its Swift `cryptokit` library built
+  (`apple-cryptokit-rs` build script) for the test binary to link; the iOS library does not include voice.
+
+## Host details (`ios/App`)
+
+- `project.yml` (XcodeGen): `Grim` application target, bundle id `co.anoma.grimoire.ios`, deployment
+  target iOS 15.0, links the local Swift package `../RuneView` (which embeds `RuneView.xcframework`),
+  frameworks AVFoundation/AVFAudio/AudioToolbox/Network/CoreMedia/CoreVideo (Rune's media/network code
+  references them even if unused), `UIRequiresFullScreen`, `UIApplicationSupportsIndirectInputEvents`,
+  file sharing keys, iPad orientations including upside-down.
+- `Assets.xcassets/AppIcon.appiconset` uses `native/packaging/AppIcon-1024.png`.
+- On the Simulator the status bar is hidden (`HostController.prefersStatusBarHidden`), so the whole
+  window is the app; safe-area insets still apply in landscape and on notched devices.

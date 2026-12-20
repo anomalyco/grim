@@ -85,7 +85,7 @@ impl App {
                     && let (Some(o), Some(n)) = (r.repo["ghOwner"].as_str(), r.repo["ghName"].as_str())
                 {
                     let url = format!("https://github.com/{o}/{n}");
-                    self.launch(&url);
+                    self.launch(&url, tx);
                 }
             }
             Act::ChangeName => {

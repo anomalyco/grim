@@ -120,7 +120,7 @@ mod tests {
             let mut ours: Vec<(u32, f64)> = Vec::new();
             for line in layout.lines() {
                 for item in line.items() {
-                    if let parley::PositionedLayoutItem::GlyphRun(run) = item {
+                    if let rune::text::PositionedItem::GlyphRun(run) = item {
                         for g in run.positioned_glyphs() {
                             ours.push((g.id, f64::from(g.x)));
                         }
@@ -173,7 +173,7 @@ mod tests {
             let mut adv = Vec::new();
             for line in layout.lines() {
                 for item in line.items() {
-                    if let parley::PositionedLayoutItem::GlyphRun(run) = item {
+                    if let rune::text::PositionedItem::GlyphRun(run) = item {
                         for g in run.positioned_glyphs() {
                             adv.push(g.x);
                         }

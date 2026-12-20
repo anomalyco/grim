@@ -61,7 +61,8 @@ impl App {
         if self.renaming.is_some() {
             self.submit_rename(tx);
         }
-        // a click on a row gives the tree the keys, on that row
+        // a click on a row gives the tree the keys, on that row (and leaves editing on iOS)
+        self.editing = false;
         self.tree_focus = true;
         self.tree_cur = Some(path.to_path_buf());
         if dir {

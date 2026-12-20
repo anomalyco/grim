@@ -4,17 +4,23 @@ Researched against `~/projects/rune` at `960f2c3` (Rune 0.0.1, parley 0.12, wini
 Paths below are relative to `~/projects/rune/crates/rune/src/` unless they say otherwise.
 The spike in `spikes/rune-editor-spike/` proves each point; its PNGs are in `docs/img/rune-spike/`.
 
-> **Current (2026-10-28): the app builds against Rune `dev`**, worktree `~/projects/worktrees/rune-dev`
-> (branch `grimoire-app-dev` = `origin/dev` @ `d1e9dc6`), which has our patches landed in dev's own form.
-> See [Rune dev (what the app uses now)](#rune-dev-what-the-app-uses-now) right below. **The
+> **Current (2026-12-20): the app builds against Rune `dev`**, worktree `~/Developer/grim/worktrees/rune-dev`
+> (branch `dev` at `ce741333d3`), which has our patches landed in dev's own form and, since the notes
+> below were written, replaced Parley with its own text engine (`El::ime_cursor` / `App::on_ime` are
+> still how the app composes text). Rune now also ships an iOS shell (`rune::ios::view_app`,
+> `ios/RuneView`), which the iPad target of Grim uses; the API list for that is in
+> [ios.md](ios.md). **Describing the pre-dev Rune (`~/projects/rune` at `960f2c3`):** the
 > `grimoire-patches` branch (worktree `~/projects/worktrees/rune-grimoire`) and its section at the end
-> are obsolete**: kept for history only. Sections 1–8 describe upstream Rune at `960f2c3`.
+> are obsolete, kept for history only. Sections 1–8 describe upstream Rune at `960f2c3` and still say
+> Parley where the app now uses Rune's `TextSystem` / `BrokenParagraph` (see `layout.rs`).
 
 ## Rune dev (what the app uses now)
 
-`crates/app/Cargo.toml`: `rune = { path = "../../../worktrees/rune-dev/crates/rune", features =
-["native-file-dialog"] }`, plus `image` with `gif`, `webp`, `bmp`, `tiff` (Cargo feature unification
-makes Rune's decoder read them; Rune itself enables PNG and JPEG, and SVG through resvg).
+`crates/app/Cargo.toml`: on macOS `rune = { path = "../../../worktrees/rune-dev/crates/rune", features =
+["native-file-dialog"] }`, on iOS `rune = { path = "../../../worktrees/rune-dev/crates/rune" }` (the
+UIKit file picker replaces the AppKit feature); plus `image` with `gif`, `webp`, `bmp`, `tiff` (Cargo
+feature unification makes Rune's decoder read them; Rune itself enables PNG and JPEG, and SVG through
+resvg). Voice (`str0m`, `objc2-avf-*`) is a macOS-only dependency block.
 
 | Need | dev API | Notes |
 |---|---|---|
@@ -23,9 +29,10 @@ makes Rune's decoder read them; Rune itself enables PNG and JPEG, and SVG throug
 | Scroll requests | `Tx::scroll_to_y("scroll", y)` (instant), `Tx::scroll_into_view("caret")` + `El::scroll_margin(CARET_MARGIN)` on the viewport | `scroll_to(key, x, y)` now glides; the app wants the instant one |
 | Mouse | `Drag::clicks` (AppKit-style run count), `Tx::mods()`, `Tx::button()`; right/Ctrl-click: `El::on_secondary_press` | Only the primary button reaches `on_drag`; `Drag` can't be built outside Rune (private field), so the app's tests drive `input::surface_gesture` |
 | Keys | `Tx::key_base()` (Option+letter's own letter) | `KeyEvent` has no `base` field |
-| IME | `App::on_ime(fn)` + `El::ime_cursor()`; `Ime::{Preedit, Commit, Enabled, Disabled}` | Native windows only |
+| IME | `App::on_ime(fn)` + `El::ime_cursor()`; `Ime::{Preedit(text, cursor, clauses), Commit, Select, Enabled, Disabled}`; `TextEdit::cancel_composition` / `preedit()` | Native windows and iOS (on iOS `ime_cursor` opens the software keyboard; `Ime::Disabled` says it closed) |
 | Title | `Tx::set_title` | |
-| Folder picker | `Tx::open_folder(FileDialogOptions, cb)` | Needs the `native-file-dialog` feature |
+| Folder picker | `Tx::open_folder(FileDialogOptions, cb)` | Needs the `native-file-dialog` feature on macOS; `UIDocumentPickerViewController` on iOS |
+| iOS embedding | `rune::ios::view_app(app) -> *mut c_void`, Rune's Swift package `ios/RuneView`, `App::on_popup_menu` + `Tx::resolve_popup_menu`, `Tx::open_url`, `El::keyboard_dismiss_mode(KeyboardDismissMode::{OnDrag, Interactive})`, `El::touch_drag_axis(bool)`, `Tx::request_poll` / `AppSpec::poll`, `El::ime_cursor` | See [ios.md](ios.md) for what Grim uses on iPad |
 | File drops | `El::on_drop_files` + `accepts_files` / `accepts_extensions`, `on_drop_hover(bool)`, `on_drop_move(PointerEvent)`, `Tx::drop_point()` | Element-local points that follow scroll |
 | Single-line fields | `El::single_line()` on the `text_input` | Line breaks typed or pasted are dropped (they used to become spaces) |
 | Italic | `Span::italic()` / `.italic` | Real Inter Italic faces passed in `AppSpec::fonts` |
