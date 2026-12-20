@@ -11,10 +11,18 @@ There is no separate UI.
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 ios/build.sh sim --run     # build the simulator slice + Grim.app, install and launch on a booted iPad Simulator
+ios/build.sh device --release --install   # Release build, signed with the team; install and launch on the paired iPad
 ios/build.sh device        # build the device slice + unsigned Grim.app (sign in Xcode to run on an iPad)
 ios/build.sh all           # both slices in one RuneView.xcframework, both apps
 ios/build.sh sim --release # Release instead of Debug (debug Rune static libs are multi-GB)
 ```
+
+`--install` signs with automatic signing (`DEVELOPMENT_TEAM`, default `R956U7L6NL`, override with
+`GRIM_TEAM_ID`; `-allowProvisioningUpdates` uses the Xcode account and the team's wildcard development
+profile, which includes the paired iPads), then runs `xcrun devicectl device install app` and
+`device process launch` on the first paired iPad (`--device-id UDID` or `GRIM_DEVICE` to pick one).
+The iPad has to be unlocked to launch; if launching fails, open Grim from its Home Screen (the first
+launch may ask to trust the developer certificate under Settings > General > VPN & Device Management).
 
 `ios/build.sh` runs `cargo build -p grimoire --lib --target aarch64-apple-ios[-sim]`, copies Rune's
 Swift package from the Rune checkout (`RUNE_DIR`, default `worktrees/rune-dev` beside `native/`,

@@ -3,14 +3,18 @@
 # with Rune's iOS `RuneView` Swift package) as `RuneView.xcframework`, then the Swift host app
 # `Grim.app` in ios/App.
 #
-#   native/ios/build.sh [sim|device|all] [--release] [--run] [--simulator UDID] [--regen]
+#   native/ios/build.sh [sim|device|all] [--release] [--run | --install] [--simulator UDID | --device-id UDID] [--regen]
 #
 #   sim       (default) aarch64-apple-ios-sim slice + Grim.app for the iOS Simulator.
-#   device    aarch64-apple-ios slice + Grim.app for devices (unsigned; sign in Xcode to run on one).
+#   device    aarch64-apple-ios slice + Grim.app for devices.
 #   all       both slices in one RuneView.xcframework, then both apps.
-#   --release build cargo and Xcode in Release (debug otherwise).
+#   --release build cargo and Xcode in Release (debug otherwise). Use it for a device.
 #   --run     after a simulator build, install and launch Grim on a booted iPad Simulator
 #             (the first booted one, or --simulator UDID).
+#   --install after a device build, sign Grim.app with the Apple Development team (automatic
+#             signing, allowProvisioningUpdates), install it on the paired iPad over the local
+#             network (devicectl) and launch it (the first paired iPad, or --device-id UDID).
+#             Unlock the iPad first; the first launch may ask to trust the developer certificate.
 #   --regen   regenerate App/Grim.xcodeproj from App/project.yml with xcodegen.
 #
 # Rune is the checkout the desktop app builds against too: worktrees/rune-dev beside native/
@@ -29,8 +33,11 @@ bundle_id=co.anoma.grimoire.ios
 mode=sim
 release=0
 run=0
+install=0
 regen=0
 udid="${GRIM_SIM:-}"
+device_id="${GRIM_DEVICE:-}"
+team_id="${GRIM_TEAM_ID:-R956U7L6NL}"
 
 die() { echo "build.sh: $*" >&2; exit 1; }
 
@@ -39,8 +46,10 @@ while [[ $# -gt 0 ]]; do
     sim|device|all) mode="$1" ;;
     --release) release=1 ;;
     --run) run=1 ;;
+    --install) install=1 ;;
     --regen) regen=1 ;;
     --simulator) [[ $# -ge 2 ]] || die "--simulator needs a UDID"; shift; udid="$1" ;;
+    --device-id) [[ $# -ge 2 ]] || die "--device-id needs a UDID"; shift; device_id="$1" ;;
     -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1 (try --help)" ;;
   esac
@@ -72,6 +81,9 @@ case "$mode" in
   device) slices=(device) ;;
   all) slices=(sim device) ;;
 esac
+if ((install)) && [[ " ${slices[*]} " != *" device "* ]]; then
+  die "--install needs a device build (device or all)"
+fi
 
 # 1. The Rust static library for each slice.
 targets=()
@@ -117,13 +129,18 @@ if [[ ! -f "$app_dir/Grim.xcodeproj/project.pbxproj" || $regen == 1 ]]; then
 fi
 
 # 4. The host app.
-xcodebuild_app() { # <destination> <derived-data-name> <product-sdk>
+xcodebuild_app() { # <destination> <derived-data-name> <product-sdk> [signed]
   mkdir -p "$here/build"
-  local log="$here/build/xcodebuild-$2.log"
+  local log="$here/build/xcodebuild-$2.log" sign="${4:-0}"
+  local flags=(ARCHS=arm64 ONLY_ACTIVE_ARCH=YES)
+  if [[ $sign == 1 ]]; then
+    flags+=(DEVELOPMENT_TEAM="$team_id" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
+  else
+    flags+=(CODE_SIGNING_ALLOWED=NO)
+  fi
   echo "==> xcodebuild Grim ($1)" >&2
   if ! xcodebuild -project "$app_dir/Grim.xcodeproj" -scheme Grim -configuration "$xcode_config" \
-    -destination "$1" -derivedDataPath "$here/build/$2" \
-    CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build >"$log" 2>&1; then
+    -destination "$1" -derivedDataPath "$here/build/$2" "${flags[@]}" build >"$log" 2>&1; then
     grep -E "error:|BUILD FAILED" "$log" | head -20 >&2 || tail -30 "$log" >&2
     die "xcodebuild failed ($1); the full log is $log"
   fi
@@ -135,7 +152,7 @@ if [[ " ${slices[*]} " == *" sim "* ]]; then
   xcodebuild_app 'generic/platform=iOS Simulator' sim iphonesimulator
 fi
 if [[ " ${slices[*]} " == *" device "* ]]; then
-  xcodebuild_app 'generic/platform=iOS' device iphoneos
+  xcodebuild_app 'generic/platform=iOS' device iphoneos "$install"
 fi
 
 if ((run)); then
@@ -148,4 +165,18 @@ if ((run)); then
   xcrun simctl install "$udid" "$here/build/sim/Build/Products/$xcode_config-iphonesimulator/Grim.app"
   echo "==> launched on $udid"
   xcrun simctl launch "$udid" "$bundle_id"
+fi
+
+if ((install)); then
+  app="$here/build/device/Build/Products/$xcode_config-iphoneos/Grim.app"
+  [[ -d "$app" ]] || die "--install needs a device build"
+  if [[ -z "$device_id" ]]; then
+    device_id="$(xcrun devicectl list devices 2>/dev/null | awk '/physical/ && /iPad/ && /(connected|available)/ { for (i = 1; i <= NF; i++) if ($i == "(UDID)") { print $(i - 1); exit } }')"
+  fi
+  [[ -n "$device_id" ]] || die "no paired iPad found; connect/unlock one or pass --device-id UDID"
+  echo "==> installing Grim.app on $device_id" >&2
+  xcrun devicectl device install app --device "$device_id" "$app" >&2
+  if ! xcrun devicectl device process launch --device "$device_id" --terminate-existing "$bundle_id" >&2; then
+    echo "build.sh: installed, but could not launch it — unlock the iPad and open Grim (the first time, trust the developer certificate in Settings > General > VPN & Device Management)" >&2
+  fi
 fi
