@@ -25,29 +25,29 @@ use crate::remote::Backend;
 #[derive(Clone, Debug)]
 pub enum NewImage {
     File(PathBuf),
-    /// A bitmap from the clipboard, as PNG.
-    Png { name: String, bytes: Vec<u8> },
+    /// A bitmap from the clipboard, a photo, or an image document: bytes with a file name.
+    Bytes { name: String, bytes: Vec<u8> },
 }
 
 impl NewImage {
     fn name(&self) -> String {
         match self {
             NewImage::File(p) => p.file_name().map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned()),
-            NewImage::Png { name, .. } => name.clone(),
+            NewImage::Bytes { name, .. } => name.clone(),
         }
     }
 
     fn is_image(&self) -> bool {
         match self {
             NewImage::File(p) => crate::drop::is_image(p),
-            NewImage::Png { .. } => true,
+            NewImage::Bytes { .. } => true,
         }
     }
 
     fn bytes(&self) -> Result<Vec<u8>, String> {
         match self {
             NewImage::File(p) => std::fs::read(p).map_err(|e| e.to_string()),
-            NewImage::Png { bytes, .. } => Ok(bytes.clone()),
+            NewImage::Bytes { bytes, .. } => Ok(bytes.clone()),
         }
     }
 }
@@ -142,7 +142,7 @@ impl App {
             for img in &images {
                 let r = match img {
                     NewImage::File(p) => crate::drop::link(p, self.root.as_deref(), self.path.as_deref(), !self.headless),
-                    NewImage::Png { name, bytes } => crate::drop::link_bytes(name, bytes, self.path.as_deref(), !self.headless),
+                    NewImage::Bytes { name, bytes } => crate::drop::link_bytes(name, bytes, self.path.as_deref(), !self.headless),
                 };
                 match r {
                     Ok(l) => {
@@ -270,7 +270,7 @@ pub fn paste(app: &mut App, content: &ClipboardContent, tx: &mut Tx) {
         return;
     }
     if let Some(img) = content.image().filter(|_| text.trim().is_empty() && files.is_empty()) {
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: img.png().to_vec() }], sel.from(), sel.to(), tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: img.png().to_vec() }], sel.from(), sel.to(), tx);
         return;
     }
     if !text.is_empty() {
@@ -278,6 +278,64 @@ pub fn paste(app: &mut App, content: &ClipboardContent, tx: &mut Tx) {
     }
     tx.scroll_into_view("caret");
     app.handled(tx);
+}
+
+/// "Insert Photo…": the system photo library picker on iOS; picked photos are inserted as local
+/// or uploaded images at the caret (replacing a selection), as a paste would.
+pub fn pick_photos_dialog(app: &mut App, tx: &mut Tx) {
+    let _ = app;
+    tx.pick_photos(rune::PhotoPickerOptions::new().unlimited(), |app: &mut App, answer, tx| {
+        match answer {
+            Ok(Some(handles)) => {
+                let mut items = Vec::new();
+                for h in handles {
+                    match h.read_bytes() {
+                        Ok(bytes) => items.push(NewImage::Bytes { name: h.name().to_string(), bytes }),
+                        Err(e) => app.show_error(format!("Couldn't read {}: {e}", h.name())),
+                    }
+                }
+                let sel = app.ed.selection();
+                app.add_images(items, sel.from(), sel.to(), tx);
+            }
+            Ok(None) => {
+                app.handled(tx);
+            }
+            Err(rune::PhotoPickerError::Unsupported) => {
+                app.show_error("The photo library picker isn't available here.".into());
+                app.handled(tx);
+            }
+            Err(rune::PhotoPickerError::Failed(msg)) => {
+                app.show_error(format!("Couldn't open the photo library: {msg}"));
+                app.handled(tx);
+            }
+        }
+    });
+}
+
+/// "Insert Image…": the document picker limited to images; picked files are inserted at the caret
+/// (copied into `images/` for local notes, uploaded for remote notes).
+pub fn pick_images_dialog(app: &mut App, tx: &mut Tx) {
+    let _ = app;
+    let options = rune::FileDialogOptions {
+        title: "Insert images".into(),
+        filters: vec![("Images".into(), vec!["image/*".into()])],
+        ..Default::default()
+    };
+    tx.open_files(options, |app: &mut App, answer, tx| {
+        match answer {
+            Ok(Some(paths)) => {
+                let sel = app.ed.selection();
+                app.add_images(paths.into_iter().map(NewImage::File).collect(), sel.from(), sel.to(), tx);
+            }
+            Ok(None) => {
+                app.handled(tx);
+            }
+            Err(e) => {
+                app.show_error(format!("Couldn't open the image picker: {e}"));
+                app.handled(tx);
+            }
+        }
+    });
 }
 
 #[cfg(test)]

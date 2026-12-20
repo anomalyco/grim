@@ -58,8 +58,24 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     };
     // Clipped to its own area: nothing slides under the sidebar (the column squeezes down to
     // MIN_TEXT_W beside it, and wide tables or code can still be wider than that).
-    let screen = col().key("screen").w_full().h_full().fill(c(PAPER)).pt(safe_top).pr(safe_right).pb(bottom_pad).pl(safe_left);
-    let mut root = el().key("root").w_full().grow(1.0).fill(c(PAPER)).child(
+    let screen = col()
+        .key("screen")
+        .w_full()
+        .h_full()
+        .fill(c(PAPER))
+        .pt(safe_top)
+        .pr(safe_right)
+        .pb(bottom_pad)
+        .pl(safe_left)
+        // Root paste handler: lets Rune route Cmd-V and native responder paste through the
+        // iOS authorization-preserving clipboard read instead of a worker-thread read.
+        .on_paste_content(|app: &mut App, content, tx| crate::uploads::paste(app, content, tx));
+    let mut root = el()
+        .key("root")
+        .w_full()
+        .grow(1.0)
+        .fill(c(PAPER))
+        .child(
         col()
             .key("editor")
             .absolute(x0, 0.0)
@@ -149,6 +165,9 @@ fn editor(app: &App, pane_w: f32) -> El {
         // the page (`input::surface_drag` holds a touch press until Rune decides).
         .touch_drag_axis(true)
         .on_drag(input::surface_drag)
+        // Touch long-press / right-click: select the word and open the edit menu (Cut, Copy,
+        // Paste, Select All, Undo, Redo).
+        .on_secondary_press_local(crate::edit_menu::surface_secondary)
         .on_hover(|app: &mut App| {
             app.fold_hover = None;
             app.pencil_hover = None;
@@ -451,7 +470,7 @@ fn gutter(geo: &Geo, kids: &mut Vec<El>) {
                     let mut b = rect(format!("cb{li}"), t.x0 + (GUTTER - 14.0) / 2.0, (mid - 7.0).round(), 14.0, 14.0)
                         .radius(3.0)
                         .cursor(Cursor::Pointer)
-                        .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| input::checkbox_drag(s, d, tx, line));
+                        .on_press(move |s: &mut App, tx: &mut Tx| input::checkbox_press(s, tx, line));
                     b = if l.view.checked {
                         b.fill(c(TEXT)).shape(Shape::new().stroke(vec![[3.6, 7.2], [6.0, 9.6], [10.6, 4.4]], 2.0, c(PAPER)))
                     } else {
@@ -494,7 +513,7 @@ fn folds(app: &App, geo: &Geo, kids: &mut Vec<El>) {
         let area = rect(format!("foldhit{li}"), -PAD_L, vt, PAD_L - 4.0, vb - vt)
             .cursor(Cursor::Pointer)
             .on_hover(move |s: &mut App| s.fold_hover = Some(line))
-            .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| input::fold_drag(s, d, tx, line));
+            .on_press(move |s: &mut App, tx: &mut Tx| input::fold_press(s, tx, line));
         if shown {
             let k = FOLD_ICON;
             let chevron = if l.view.folded {
@@ -513,7 +532,7 @@ fn folds(app: &App, geo: &Geo, kids: &mut Vec<El>) {
                     .fill(c(BG2))
                     .radius(h / 2.0)
                     .cursor(Cursor::Pointer)
-                    .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| input::fold_drag(s, d, tx, line))
+                    .on_press(move |s: &mut App, tx: &mut Tx| input::fold_press(s, tx, line))
                     .child(
                         text("…")
                             .key(format!("foldell{li}"))
@@ -651,7 +670,7 @@ fn links(app: &App, geo: &Geo, kids: &mut Kids) {
                     .shape(pencil_icon(k, color))
                     .cursor(Cursor::Pointer)
                     .on_hover(move |s: &mut App| s.pencil_hover = Some(u0))
-                    .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| input::pencil_drag(s, d, tx, end)),
+                    .on_press(move |s: &mut App, tx: &mut Tx| input::pencil_press(s, tx, end)),
             );
         }
     }

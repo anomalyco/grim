@@ -74,6 +74,38 @@ orientations on iPad), shares files in place (`UIFileSharingEnabled`), and hides
   an app-drawn `ime_cursor` caret, so `render::view` records the keyboard inset (`App::kb_inset`) and,
   when it grows (or a tap/typing asks for it, `App::kb_reveal`), `App::caret_poll` (the iOS-only
   `AppSpec::poll` hook) calls `Tx::scroll_into_view("caret")` once the inset has landed.
+- **Touch editing menu** (`edit_menu.rs`): long-pressing a word on the page selects it (or keeps a
+  selection the press lands inside) and opens Rune's in-window menu with Cut, Copy, Paste, Select
+  All, Undo and Redo. Paste goes through UIKit's responder `paste:` action (`rune::ios::request_paste_action`)
+  so iOS authorizes the clipboard read without the "Allow Paste" alert; the root view also has
+  `El::on_paste_content` so Cmd-V on a hardware keyboard uses the same responder-paste path.
+- **Touch lists act on release, not finger-down** (`sidebar.rs`, `switcher.rs`, `filesearch.rs`,
+  `history.rs`, `dialogs.rs`, `popup.rs`): rows and buttons use `El::on_press`, so a pan that
+  scrolls a list or a long-press that opens a row menu never opens/toggles the row underneath.
+  Rows are taller on iOS (`ROW_H` 36 pt, switcher/popup rows 40–42 pt) and row ⋯ / × buttons are
+  visible without hover. The account/switcher menus drop `editing` so the keyboard closes and
+  never types into the note behind them.
+- **Insert images from the system pickers** (header ⋯ on iOS: "Insert Photo…", "Insert Image…";
+  `uploads::pick_photos_dialog` / `pick_images_dialog`): Photos uses `PHPickerViewController` via
+  `Tx::pick_photos`, Files uses the document picker filtered to `image/*`; picked photos and files
+  go in at the caret as local `images/` files or remote uploads.
+- **Find on touch**: the header ⋯ menu has "Find in Note…" on iOS (`App::open_find`). Dialogs now
+  scroll their body when the software keyboard leaves less vertical room. Local delete on iOS
+  removes the note/folder directly (there is no system Trash inside the app sandbox) after the
+  confirmation dialog; macOS still moves it to `~/.Trash`.
+- **Folder bookmarks** (`workspaces.rs` `bookmarks`, Rune `rune::ios::security_scoped_bookmark` /
+  `resolve_security_scoped_bookmark`): a folder picked from Files gets a security-scoped bookmark
+  stored in `workspaces.json` (hex) and resolved on launch before any path check, so an
+  iCloud/Files folder stays usable after the app is killed. The default `~/Documents/Grimoire`
+  folder needs none (it is inside the sandbox and visible in Files).
+- **Background saves**: `App::on_visibility(false)` flushes the open note and workspace cache, so
+  a quick app switch/termination does not lose the 1 s autosave window.
+- **Sign-in on iPad**: the sign-in dialog says to return to Grim after Google sign-in in Safari
+  (the loopback listener resumes and finishes the exchange when Grim becomes active again);
+  `Info.plist` has `NSLocalNetworkUsageDescription` for self-hosted servers on the LAN.
+- **Native menu bar / keyboard shortcuts**: `RuneViewController` (and Grim's `AppDelegate` via
+  `RuneMenu`) implement `buildMenuWithBuilder:` through Rune's new `rune_ios_build_menu` FFI, so
+  holding ⌘ on an iPad keyboard shows Grim's menu commands.
 - **Touch on the page** (`render.rs` `"surface"`: `.touch_drag_axis(true)`, `input::surface_drag`):
   a finger that moves mostly up/down pans the page (Rune cancels the `on_drag` gesture at the slop);
   one that moves mostly sideways drags the surface and selects text. `surface_drag` holds a touch press

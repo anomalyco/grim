@@ -15,6 +15,7 @@ mod authors;
 mod dialogs;
 mod doc;
 mod drop;
+mod edit_menu;
 mod fake;
 mod files;
 mod gitsync;
@@ -340,7 +341,15 @@ impl App {
     /// Open a local folder as the workspace (its note open last, else its newest), leaving the open one.
     pub fn open_local(&mut self, dir: PathBuf, tx: &mut Tx) {
         self.leave_workspace();
+        // A folder picked from Files on iOS: remember its security-scoped bookmark under the
+        // canonical path so it can be reopened after relaunch.
+        #[cfg(target_os = "ios")]
+        let bookmark = rune::ios::security_scoped_bookmark(&dir);
         let root = std::fs::canonicalize(&dir).unwrap_or(dir);
+        #[cfg(target_os = "ios")]
+        if let Some(data) = bookmark {
+            self.store.set_bookmark(&root, Some(data));
+        }
         let (entries, _) = files::scan(&root);
         let ws = workspaces::WsRef::Local { path: root.clone() };
         let note = self.store.last_note(&ws).map(|n| root.join(n)).filter(|p| p.is_file()).or_else(|| files::newest(&entries));
@@ -1033,6 +1042,15 @@ fn build_app() -> rune::App<App> {
         .on_focus(|app, focused, _tx| {
             if focused {
                 app.check_tokens();
+            }
+        })
+        // Going to the background (iPadOS suspends the app shortly after): save the open note and
+        // flush the workspace cache now instead of waiting for the 1 s autosave timer.
+        .on_visibility(|app, visible, _tx| {
+            if !visible {
+                app.save_now();
+                app.git_finish();
+                app.flush_disk();
             }
         })
         .on_close(|app, _tx| {

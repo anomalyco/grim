@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rune::{Drag, El, Phase, ScrollSpec, Shape, TextStyle, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Shape, TextStyle, Tx, col, el, row, text};
 use serde_json::Value;
 
 use crate::App;
@@ -489,11 +489,9 @@ fn small_btn(label: &str, key: &str, primary: bool, disabled: bool, help: &str, 
         b = b.help(help.to_string());
     }
     if !disabled {
-        b = b.hover(if primary { c("#000000") } else { c(PAPER_2) }).on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                f(app, tx);
-                app.handled(tx);
-            }
+        b = b.hover(if primary { c("#000000") } else { c(PAPER_2) }).on_press(move |app: &mut App, tx: &mut Tx| {
+            f(app, tx);
+            app.handled(tx);
         });
     }
     b
@@ -550,11 +548,9 @@ pub fn view(app: &App, vh: f32) -> El {
         .radius(6.0)
         .hover(c(TINT_HOVER))
         .shape(Shape::new().stroke(vec![[9.0, 9.0], [19.0, 19.0]], 1.4, c(INK_2)).stroke(vec![[19.0, 9.0], [9.0, 19.0]], 1.4, c(INK_2)))
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.close_history();
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.close_history();
+            app.handled(tx);
         });
     let head = row()
         .key("history-head")
@@ -582,7 +578,6 @@ pub fn view(app: &App, vh: f32) -> El {
         .w(w)
         .h(vh)
         .fill(c(PAPER_2))
-        .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
         .child(head)
         .child(col().key("history-body").w(w).grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(col().key("history-content").w(w).children(body)))
 }
@@ -614,11 +609,9 @@ fn commits(list: &[Commit], w: f32) -> El {
                 .gap(3.0)
                 .radius(6.0)
                 .hover(c(TINT_HOVER))
-                .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-                    if d.phase == Phase::Down {
-                        app.history_show(i, tx);
-                        app.handled(tx);
-                    }
+                .on_press(move |app: &mut App, tx: &mut Tx| {
+                    app.history_show(i, tx);
+                    app.handled(tx);
                 })
                 .child(text(c_.title().to_string()).key(format!("commit{i}-msg")).font(TextStyle::new(13.5, crate::theme::wt(550.0)).lh(18.0)).color(c(INK)).w(inner - 16.0).truncate())
                 .child(meta)
@@ -638,12 +631,10 @@ fn detail_view(app: &App, d: &Detail, w: f32) -> Vec<El> {
         ""
     };
     let inner = w - 40.0;
-    let back = text("← All versions").key("history-back").font(TextStyle::new(12.5, crate::theme::wt(550.0)).lh(16.0)).color(c(MUTED)).mb(8.0).on_drag(
-        |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.history_refresh(tx);
-                app.handled(tx);
-            }
+    let back = text("← All versions").key("history-back").font(TextStyle::new(12.5, crate::theme::wt(550.0)).lh(16.0)).color(c(MUTED)).mb(8.0).on_press(
+        |app: &mut App, tx: &mut Tx| {
+            app.history_refresh(tx);
+            app.handled(tx);
         },
     );
     let head = col()

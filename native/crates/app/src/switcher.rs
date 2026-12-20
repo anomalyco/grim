@@ -9,7 +9,7 @@
 //! The account row at the bottom of the sidebar (the web's `.sb-account`) is drawn here too: the open remote
 //! folder's account, opening `menu::account_items` upward in the same menu style.
 
-use rune::{Drag, El, Phase, ScrollSpec, Shape, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Shape, TextEdit, TextStyle, Tx, col, el, row, text};
 
 use crate::App;
 use crate::menu::{self, Item};
@@ -19,7 +19,7 @@ use crate::workspaces::{self, WsRef};
 /// The switcher row's height (below the traffic lights' strip).
 pub const SWITCHER_H: f32 = 46.0;
 pub const MENU_W: f32 = 300.0;
-const MENU_ROW_H: f32 = 30.0;
+const MENU_ROW_H: f32 = if cfg!(target_os = "ios") { 40.0 } else { 30.0 };
 
 #[derive(Default)]
 pub struct Switcher {
@@ -128,6 +128,10 @@ impl App {
             self.close_switcher();
             return;
         }
+        // The account menu takes the keys on iOS: the page's caret drops `ime_cursor` (closing
+        // the soft keyboard, which would cover the menu).
+        self.editing = false;
+        self.marked = None;
         // signed out, the row is "Sign in": the browser, only when asked
         let Some(srv) = crate::menu::account_server(self) else { return };
         if self.is_guest() || !crate::menu::signed_in(self, &srv) {
@@ -137,7 +141,6 @@ impl App {
         }
         self.close_switcher();
         self.close_search();
-        self.marked = None;
         self.switcher.account_open = true;
     }
 
@@ -208,11 +211,9 @@ pub fn button(app: &App) -> El {
         .gap(10.0)
         .center_y()
         .radius(6.0)
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.toggle_switcher();
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.toggle_switcher();
+            app.handled(tx);
         })
         .child(mark(&name, "sw-mark"))
         .child(
@@ -261,10 +262,8 @@ fn ws_row(w: &WsRef, current: bool, cross: Option<menu::Cross>, key: String, lit
         .px(10.0)
         .center_y()
         .radius(4.0)
-        .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.choose(target.clone(), tx);
-            }
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            app.choose(target.clone(), tx);
         })
         .child(el().key(format!("{key}-dot")).size(6.0, 6.0).radius(3.0).mr(10.0).fill(if current { c(INK) } else { c(PAPER).alpha(0.0) }))
         .child(text(w.name()).key(format!("{key}-name")).font(TextStyle::new(13.5, 400.0).lh(18.0)).color(c(INK)).grow(1.0).truncate());
@@ -277,7 +276,8 @@ fn ws_row(w: &WsRef, current: bool, cross: Option<menu::Cross>, key: String, lit
         // the row (a hover group: it has a hover colour) fades the × in; the × (a group of its own) darkens it
         // the keyboard-highlighted row shows its × too
         let slot = el().key(format!("{key}-remove-slot")).size(18.0, 18.0).ml(6.0);
-        let slot = if lit { slot } else { slot.group_opacity(0.0, 1.0) };
+        // Touch has no hover: show a folder row's × on iOS.
+        let slot = if lit || cfg!(target_os = "ios") { slot } else { slot.group_opacity(0.0, 1.0) };
         r = r.child(slot.child(
             el().key(format!("{key}-remove"))
                 .label(label)
@@ -290,11 +290,9 @@ fn ws_row(w: &WsRef, current: bool, cross: Option<menu::Cross>, key: String, lit
                         .shape(Shape::new().stroke(vec![[5.0, 5.0], [13.0, 13.0]], 1.3, c(INK)).stroke(vec![[13.0, 5.0], [5.0, 13.0]], 1.3, c(INK)))
                         .group_opacity(0.45, 1.0),
                 )
-                .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-                    if d.phase == Phase::Down {
-                        app.ask_remove_folder(target.clone(), tx);
-                        app.handled(tx);
-                    }
+                .on_press(move |app: &mut App, tx: &mut Tx| {
+                    app.ask_remove_folder(target.clone(), tx);
+                    app.handled(tx);
                 }),
         ));
     }
@@ -317,11 +315,9 @@ fn action(label: &str, act: menu::Act, disabled: bool, lit: bool) -> El {
         r = r.fill(c(PAPER_2));
     }
     if !disabled {
-        r = r.hover(c(PAPER_2)).on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.run_act(act.clone(), tx);
-                app.handled(tx);
-            }
+        r = r.hover(c(PAPER_2)).on_press(move |app: &mut App, tx: &mut Tx| {
+            app.run_act(act.clone(), tx);
+            app.handled(tx);
         });
     }
     r
@@ -329,11 +325,9 @@ fn action(label: &str, act: menu::Act, disabled: bool, lit: bool) -> El {
 
 /// A backdrop over the window that closes the open menu.
 fn backdrop(vw: f32, vh: f32) -> El {
-    el().key("sw-backdrop").absolute(0.0, 0.0).size(vw, vh).on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-        if d.phase == Phase::Down {
-            app.close_switcher();
-            app.handled(tx);
-        }
+    el().key("sw-backdrop").absolute(0.0, 0.0).size(vw, vh).on_background_press(|app: &mut App, tx: &mut Tx| {
+        app.close_switcher();
+        app.handled(tx);
     })
 }
 
@@ -426,11 +420,9 @@ pub fn account_row(app: &App) -> Option<El> {
         .gap(8.0)
         .center_y()
         .radius(6.0)
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.toggle_account();
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.toggle_account();
+            app.handled(tx);
         })
         // signed out, the row is just "Sign in" (as the web's)
         .children((signed_in && !app.is_guest() && !app.store.no_sign_in(&srv)).then(|| {

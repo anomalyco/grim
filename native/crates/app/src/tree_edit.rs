@@ -491,13 +491,27 @@ impl App {
     }
 }
 
-/// Moves `path` into the user's Trash (`~/.Trash`).
+/// Moves `path` into the user's Trash (`~/.Trash`), or on iOS removes it: there is no system
+/// Trash inside the app sandbox (and `~/Documents` is visible in the Files app), so moving a note
+/// to a hidden container `.Trash` would silently lose it. The delete is behind a confirmation.
+#[cfg(not(target_os = "ios"))]
 fn trash(path: &Path) -> std::io::Result<PathBuf> {
     let home = std::env::var_os("HOME").ok_or_else(|| std::io::Error::other("no home folder"))?;
     trash_into(path, &Path::new(&home).join(".Trash"))
 }
 
+#[cfg(target_os = "ios")]
+fn trash(path: &Path) -> std::io::Result<PathBuf> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)?;
+    } else {
+        std::fs::remove_file(path)?;
+    }
+    Ok(path.to_path_buf())
+}
+
 /// Moves `path` into `bin` under its own name, or "name 2.md", "name 3.md"… when taken, as the Finder does.
+#[cfg(not(target_os = "ios"))]
 fn trash_into(path: &Path, bin: &Path) -> std::io::Result<PathBuf> {
     let name = path.file_name().ok_or_else(|| std::io::Error::other("no name"))?.to_string_lossy().into_owned();
     let (stem, ext) = match name.rsplit_once('.') {

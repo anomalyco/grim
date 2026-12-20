@@ -1282,10 +1282,15 @@ impl App {
         self.switcher.busy = Some(format!("Waiting for the browser to sign in to {host}…"));
         if !matches!(self.dialog, Some(crate::dialogs::Dialog::Open(_))) {
             self.close_switcher();
+            let message = if cfg!(target_os = "ios") {
+                format!("Continue in Safari: sign in with Google there, then come back to Grim to finish signing in to {host}.")
+            } else {
+                format!("Continue in your browser: sign in with Google there. This closes by itself once you're signed in to {host}.")
+            };
             self.dialog = Some(crate::dialogs::Dialog::Confirm(crate::dialogs::Confirm {
                 kind: crate::dialogs::ConfirmKind::SigningIn { server: server.to_string() },
                 title: "Sign in".into(),
-                message: format!("Continue in your browser: sign in with Google there. This closes by itself once you're signed in to {host}."),
+                message,
                 confirm: String::new(),
                 cancel: "Cancel".into(),
                 danger: false,
@@ -3495,7 +3500,7 @@ fn demo_media(app: &mut App, server: &str) {
     app.open_remote(server.into(), "team".into(), "Team".into(), Some("Trips/Lisbon.md".into()), &mut tx);
     m.borrow_mut().hold_uploads = true;
     let end = app.ed.text().len();
-    app.add_images(vec![crate::uploads::NewImage::Png { name: "image.png".into(), bytes: demo_picture(40, 20) }], end, end, &mut tx);
+    app.add_images(vec![crate::uploads::NewImage::Bytes { name: "image.png".into(), bytes: demo_picture(40, 20) }], end, end, &mut tx);
     app.follow_link("budget", &mut tx);
 }
 
@@ -4614,11 +4619,11 @@ mod tests {
 
         // a failed upload says so; a read-only note takes none
         m.borrow_mut().hold_uploads = true;
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: Vec::new() }], 0, 0, &mut tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: Vec::new() }], 0, 0, &mut tx);
         app.finish_mock_uploads(&mut tx);
         assert_eq!(app.toast(), Some("Couldn't upload image.png: the file is empty"));
         app.remote.as_mut().unwrap().read_only = true;
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
         assert_eq!(app.toast(), Some("This note is read-only."));
         assert!(app.uploads.is_empty());
         crate::rimages::set_fake(None);
@@ -4631,7 +4636,7 @@ mod tests {
         let mut tx = Tx::default();
         app.open_remote("https://up2.example".into(), "team".into(), "Team".into(), Some("a.md".into()), &mut tx);
         m.borrow_mut().hold_uploads = true;
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
         app.open_note(app.root.clone().unwrap().join("b.md"), &mut tx);
         app.finish_mock_uploads(&mut tx);
         assert_eq!(app.ed.text(), "b\n");

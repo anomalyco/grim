@@ -199,8 +199,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return keyed(app, tx);
             }
             'v' => {
-                // read off the event thread: text, or images (a screenshot, files copied in Finder)
-                tx.read_clipboard(|app: &mut App, content, tx| crate::uploads::paste(app, content, tx));
+                // The root on_paste_content handler pastes text or images (a screenshot, files
+                // copied in the Files app). On iOS this goes through Rune's responder paste path
+                // and reads the pasteboard without the "Allow Paste" alert.
+                tx.request_paste();
                 return true;
             }
             's' => {
@@ -277,7 +279,7 @@ fn bound(app: &App, key: EKey, mods: EMods) -> bool {
 }
 
 /// After a keyboard edit or move: the usual bookkeeping, and the caret scrolls into view.
-fn keyed(app: &mut App, tx: &mut Tx) -> bool {
+pub(crate) fn keyed(app: &mut App, tx: &mut Tx) -> bool {
     app.editing = true;
     if cfg!(target_os = "ios") {
         app.kb_reveal.set(true);
@@ -308,7 +310,7 @@ fn page(app: &mut App, dir: f32, extend: bool) {
 /// document; the view draws it (`App::marked`). Keys pressed while composing go to the IME, not
 /// `on_key`, so the selection is still the one the composition started from when it commits.
 pub fn on_ime(app: &mut App, ev: &Ime, tx: &mut Tx) -> bool {
-    if app.search.input.focused || app.other_field_focused() || app.dialog.is_some() {
+    if app.search.input.focused || app.other_field_focused() || app.dialog.is_some() || app.switcher.open || app.switcher.account_open {
         app.marked = None;
         return false;
     }
@@ -522,21 +524,14 @@ impl App {
     }
 }
 
-pub fn checkbox_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, line: usize) {
-    if d.phase == Phase::Down {
-        app.close_search();
-        app.ed.toggle_todo(line);
-        app.handled(tx);
-    }
+pub fn checkbox_press(app: &mut App, tx: &mut Tx, line: usize) {
+    app.close_search();
+    app.ed.toggle_todo(line);
+    app.handled(tx);
 }
 
 /// A press on a collapsed link's pencil: the link expands for editing (`Editor::expand_link`), the
 /// caret at the end of its text (inside the brackets).
-pub fn pencil_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, text_end: usize) {
-    if d.phase == Phase::Down {
-        pencil_press(app, tx, text_end);
-    }
-}
 
 pub fn pencil_press(app: &mut App, tx: &mut Tx, text_end: usize) {
     app.editing = true;
@@ -571,12 +566,10 @@ pub fn link_text_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, key: &str, ox: f
 }
 
 /// A press on a heading's fold chevron (its gutter) or its "…" pill.
-pub fn fold_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, line: usize) {
-    if d.phase == Phase::Down {
-        app.close_search();
-        app.ed.toggle_fold(line);
-        app.handled(tx);
-    }
+pub fn fold_press(app: &mut App, tx: &mut Tx, line: usize) {
+    app.close_search();
+    app.ed.toggle_fold(line);
+    app.handled(tx);
 }
 
 impl App {
@@ -590,6 +583,8 @@ impl App {
         }
         self.editing
             && self.dialog.is_none()
+            && !self.switcher.open
+            && !self.switcher.account_open
             && !self.search.open
             && !self.tree_focus
             && !(self.find.open && self.find.input.focused)

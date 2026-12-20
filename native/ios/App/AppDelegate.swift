@@ -1,3 +1,4 @@
+import RuneView
 import UIKit
 
 @main
@@ -17,5 +18,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let configuration = UISceneConfiguration(name: "Default", sessionRole: connectingSceneSession.role)
         configuration.delegateClass = SceneDelegate.self
         return configuration
+    }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        RuneMenu.build(into: builder)
     }
 }

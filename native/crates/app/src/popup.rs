@@ -3,7 +3,7 @@
 //! here; `overlay` draws it over the workspace (`App::menu`) and answering it with
 //! `Tx::resolve_popup_menu` runs the menu's callback.
 
-use rune::{Drag, El, Phase, PopupEntry, PopupItem, PopupMenuRequest, TextStyle, Tx, col, el, row, text};
+use rune::{El, PopupEntry, PopupItem, PopupMenuRequest, TextStyle, Tx, col, el, row, text};
 
 use crate::App;
 use crate::theme::*;
@@ -11,7 +11,7 @@ use crate::theme::*;
 /// The menu's width (the anchor's width is the floor, `PopupMenuRequest::min_width`).
 const MENU_W: f32 = 224.0;
 /// One item's height, and a separator's.
-const ROW_H: f32 = 32.0;
+const ROW_H: f32 = if cfg!(target_os = "ios") { 42.0 } else { 32.0 };
 const SEP_H: f32 = 9.0;
 /// A little room around the menu inside the workspace.
 const EDGE: f32 = 8.0;
@@ -92,12 +92,10 @@ pub fn overlay(app: &App, vw: f32, vh: f32, safe: [f32; 2]) -> Vec<El> {
         .clip_soft(0.0)
         .absolute(x, y)
         .children(kids);
-    let backdrop = el().key("popup-backdrop").absolute(0.0, 0.0).size(vw, vh).on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-        if d.phase == Phase::Down {
-            app.menu = None;
-            tx.resolve_popup_menu(None);
-            app.handled(tx);
-        }
+    let backdrop = el().key("popup-backdrop").absolute(0.0, 0.0).size(vw, vh).on_background_press(|app: &mut App, tx: &mut Tx| {
+        app.menu = None;
+        tx.resolve_popup_menu(None);
+        app.handled(tx);
     });
     vec![backdrop, menu]
 }
@@ -132,12 +130,10 @@ fn item_row(key: String, item: &PopupItem, w: f32) -> El {
     }
     r = r.child(text(label).key(format!("{}-text", item.id())).font(TextStyle::new(14.0, weight).lh(19.0)).color(ink));
     if enabled {
-        r = r.hover(c(PAPER_2)).on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.menu = None;
-                tx.resolve_popup_menu(Some(&id));
-                app.handled(tx);
-            }
+        r = r.hover(c(PAPER_2)).on_press(move |app: &mut App, tx: &mut Tx| {
+            app.menu = None;
+            tx.resolve_popup_menu(Some(&id));
+            app.handled(tx);
         });
     }
     r

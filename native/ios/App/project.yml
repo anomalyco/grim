@@ -41,6 +41,7 @@ targets:
         CFBundleName: Grim
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
+        NSLocalNetworkUsageDescription: "Grim connects to your own servers on the local network."
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UIRequiresFullScreen: true
