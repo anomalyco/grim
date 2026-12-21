@@ -539,8 +539,10 @@ fn diff_view(diff: &str, w: f32) -> El {
     col().key("diff").w(inner).mx(12.0).mb(24.0).py(10.0).radius(6.0).fill(c(PAPER)).clip_soft(0.0).children(lines)
 }
 
-pub fn view(app: &App, vh: f32) -> El {
-    let w = HISTORY_W;
+pub fn view(app: &App, vw: f32, vh: f32) -> El {
+    // A window narrower than the drawer (iPad windowed mode at its 375 pt floor) gets a
+    // full-width drawer rather than one hanging off the left edge.
+    let w = HISTORY_W.min(vw);
     let close = el()
         .key("history-close")
         .label("Close history")

@@ -13,6 +13,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         options connectionOptions: UIScene.ConnectionOptions
     ) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        // Windowed mode (iPadOS 26+), Split View and Stage Manager may resize the scene
+        // freely; this is the smallest window the editor stays usable in (the sidebar
+        // hides below 700 pt, dialogs and the history drawer clamp to the window).
+        windowScene.sizeRestrictions?.minimumSize = CGSize(width: 375, height: 500)
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = HostController()
         window.makeKeyAndVisible()

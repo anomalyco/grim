@@ -4,7 +4,10 @@ import UIKit
 
 /// Minimal UIKit host: the whole interface is Rune (`RuneViewController` + `CAMetalLayer`-backed
 /// `RuneView`); `RuneViewController` handles lifecycle pause/resume, memory warnings, safe areas,
-/// the software keyboard inset and system-chrome preferences from the Rust app.
+/// and the software keyboard inset. System chrome (status bar, home indicator, deferred edges)
+/// is delegated to it below, so the preferences come from the Rust app's `SystemChrome` — Grim
+/// uses the platform defaults, which also keeps the iPadOS windowed-mode chrome (traffic
+/// lights, menu bar, grabber) clear of the content through the safe area.
 final class HostController: UIViewController {
     private var runeController: RuneViewController?
 
@@ -19,11 +22,16 @@ final class HostController: UIViewController {
         view.addSubview(controller.view)
         controller.didMove(toParent: self)
         runeController = controller
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
     }
-    override var prefersStatusBarHidden: Bool { true }
-    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var childForStatusBarHidden: UIViewController? { runeController }
+    override var childForStatusBarStyle: UIViewController? { runeController }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { runeController }
+    override var childForScreenEdgesDeferringSystemGestures: UIViewController? { runeController }
 }
