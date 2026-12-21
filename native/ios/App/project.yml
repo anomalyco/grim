@@ -46,7 +46,6 @@ targets:
         NSLocalNetworkUsageDescription: "Grim connects to your own servers on the local network."
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
-        UIRequiresFullScreen: true
         UIApplicationSupportsIndirectInputEvents: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

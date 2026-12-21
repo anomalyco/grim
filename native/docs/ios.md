@@ -42,7 +42,7 @@ which calls `rune::ios::view_app(build_app())` and returns a `RuneView *` (`ios/
 `ios/App/HostController.swift` puts that view in `RuneViewController`; `RuneViewController` handles
 lifecycle pause/resume, safe areas, the software-keyboard inset and the document picker. The app is
 `co.anoma.grimoire.ios`, displays as **Grim**, is iPad-first (`TARGETED_DEVICE_FAMILY` 1,2, all
-orientations on iPad), shares files in place (`UIFileSharingEnabled`), and hides the status bar.
+orientations on iPad), and shares files in place (`UIFileSharingEnabled`).
 
 ## What is different on iOS
 
@@ -61,6 +61,15 @@ orientations on iPad), shares files in place (`UIFileSharingEnabled`), and hides
   a backdrop, and a pick/dismiss answers with `Tx::resolve_popup_menu`. On macOS the native menus are
   used as before. A row's menu opens by long-press (Rune's touch secondary press), the header's by
   tapping ⋯.
+- **Windowed mode (iPadOS 26+), Split View and Stage Manager.** The app no longer sets
+  `UIRequiresFullScreen` (deprecated in iPadOS 26, ignored by the iOS 27 SDK), so its single
+  scene is freely resizable; `SceneDelegate` floors it at 375×500 pt via
+  `UISceneSizeRestrictions.minimumSize`. Rune forwards every `layoutSubviews` as a live resize
+  and Grim lays out from the window size each frame: the sidebar hides below 700 pt, dialogs,
+  the file search, the find bar and pop-up menus already clamp to the window, and the history
+  drawer (`history::view`) clamps to full width instead of hanging off the left edge.
+  Multiple simultaneous windows stay off (`UIApplicationSupportsMultipleScenes` is false):
+  one Grim instance owns the workspace, autosave and the remote room.
 - **The software keyboard follows `El::ime_cursor`.** Rune opens the iOS keyboard while a live
   `El::ime_cursor` element exists and no `RuneTextInput` field is focused. Grim draws the editor itself,
   so the caret element (`render.rs` `selection_and_caret`) carries `.ime_cursor()` only while
@@ -142,8 +151,9 @@ orientations on iPad), shares files in place (`UIFileSharingEnabled`), and hides
 - `project.yml` (XcodeGen): `Grim` application target, bundle id `co.anoma.grimoire.ios`, deployment
   target iOS 15.0, links the local Swift package `../RuneView` (which embeds `RuneView.xcframework`),
   frameworks AVFoundation/AVFAudio/AudioToolbox/Network/CoreMedia/CoreVideo (Rune's media/network code
-  references them even if unused), `UIRequiresFullScreen`, `UIApplicationSupportsIndirectInputEvents`,
+  references them even if unused), `UIApplicationSupportsIndirectInputEvents`,
   file sharing keys, iPad orientations including upside-down.
 - `Assets.xcassets/AppIcon.appiconset` uses `native/packaging/AppIcon-1024.png`.
-- On the Simulator the status bar is hidden (`HostController.prefersStatusBarHidden`), so the whole
-  window is the app; safe-area insets still apply in landscape and on notched devices.
+- The status bar and home indicator follow the Rust app's `SystemChrome` (platform defaults):
+  `HostController` delegates `childForStatusBarHidden` etc. to `RuneViewController`, so content
+  sits inside the safe area below the status/menu bar in every presentation.

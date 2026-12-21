@@ -91,7 +91,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         root = root.child(sidebar::view(app).absolute(0.0, 0.0));
     }
     if drawer {
-        let mut d = crate::history::view(app, vh).absolute(vw - crate::history::HISTORY_W, 0.0);
+        let mut d = crate::history::view(app, vw, vh).absolute((vw - crate::history::HISTORY_W).max(0.0), 0.0);
         if !pushes {
             d = d.shadow(24.0, 64.0, c("#18181b").alpha(0.18));
         }
