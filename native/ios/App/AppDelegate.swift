@@ -24,4 +24,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         super.buildMenu(with: builder)
         RuneMenu.build(into: builder)
     }
+
+    func application(
+        _ app: UIApplication,
+        open url: URL,
+        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+    ) -> Bool {
+        if url.isFileURL {
+            _ = url.startAccessingSecurityScopedResource()
+        }
+        return RuneViewHandle.openURL(url)
+    }
 }

@@ -109,7 +109,11 @@ impl App {
                     self.confirm_dialog(
                         ConfirmKind::SignOut { server: s },
                         "Sign out",
-                        format!("Sign out of {h}? Grim for Mac's access to your account is revoked, and your remote workspaces and their notes leave this Mac. Local folders stay. You can sign in again later."),
+                        if cfg!(target_os = "ios") {
+                            format!("Sign out of {h}? Grim on this iPad loses access to your account, and your remote workspaces and their notes leave this iPad. Local folders stay. You can sign in again later.")
+                        } else {
+                            format!("Sign out of {h}? Grim for Mac's access to your account is revoked, and your remote workspaces and their notes leave this Mac. Local folders stay. You can sign in again later.")
+                        },
                         "Sign out",
                     );
                 }
@@ -158,6 +162,7 @@ impl App {
                 match answer {
                     Ok(Some(p)) => app.open_local(p, tx),
                     Ok(None) => return,
+                    Err(_) if cfg!(target_os = "ios") => app.show_error("Couldn't open the folder picker.".into()),
                     Err(_) => app.open_path_dialog(),
                 }
                 app.handled(tx);
@@ -421,8 +426,9 @@ impl App {
 
     pub fn agent_card_shown(&self) -> bool {
         match (&self.current, &self.remote) {
-            // a local folder: its Share has only the prompt for an agent on this Mac (no link, no MCP)
-            (Some(WsRef::Local { .. }), _) => true,
+            // a local folder: its Share has only the prompt for an agent on this computer (no link,
+            // no MCP); that prompt has a Desktop path, which an agent on another machine can't use.
+            (Some(WsRef::Local { .. }), _) => !cfg!(target_os = "ios"),
             // handing a folder to an agent is for accounts: a guest doesn't see the card (as on the web)
             (Some(WsRef::Remote { .. }), Some(r)) => r.loaded && r.problem.is_none() && r.repo["status"] == "ready" && !App::is_guest_in(r),
             _ => false,

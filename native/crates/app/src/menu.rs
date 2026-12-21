@@ -123,7 +123,7 @@ pub fn items(app: &App) -> Vec<Item> {
     // One fixed order whichever folder is open (the web's too): This Mac first, then each server by host,
     // folders by name (`natural_cmp`, ties by path / id); the open folder only gets its dot.
     if !locals.is_empty() {
-        out.push(Item::Section("This Mac".into()));
+        out.push(Item::Section(crate::this_device_cap().into()));
         out.extend(locals);
     }
     let mut servers: Vec<String> = app.store.servers.iter().map(|s| s.url.clone()).collect();

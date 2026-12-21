@@ -78,6 +78,25 @@ use crate::files::{Entry, Row};
 
 use crate::layout::{FONTS, Fonts, Geo};
 
+/// Whether the app is foreground/visible (the background watcher and caret blink skip work
+/// while hidden; iPadOS suspends the app shortly after backgrounding anyway).
+static APP_VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// "This Mac" / "This iPad": user-facing device label.
+pub fn this_device_cap() -> &'static str {
+    if cfg!(target_os = "ios") { "This iPad" } else { "This Mac" }
+}
+
+/// "this Mac" / "this iPad": user-facing device label.
+pub fn this_device() -> &'static str {
+    if cfg!(target_os = "ios") { "this iPad" } else { "this Mac" }
+}
+
+/// The app's name for the current device: "Grim for Mac" / "Grim on this iPad".
+pub fn grim_here() -> &'static str {
+    if cfg!(target_os = "ios") { "Grim on this iPad" } else { "Grim for Mac" }
+}
+
 pub struct App {
     pub ed: note::Ed,
     pub path: Option<PathBuf>,
@@ -728,6 +747,9 @@ fn setup(app: &mut App, wake: Waker) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(530));
+            if !APP_VISIBLE.load(Ordering::Relaxed) {
+                continue;
+            }
             blink.set(if blink.get() > 0.5 { 0.0 } else { 1.0 });
         }
     });
@@ -988,7 +1010,10 @@ fn build_app() -> rune::App<App> {
     let app_recheck = recheck.clone();
     // The page draws its own editor: the input method composes for it (the caret has `ime_cursor`).
     // Pop-up menus: native on the Mac; in-window (`popup`) where Rune has no native menus (iPadOS).
-    let mut app = rune::App::new(spec).on_ime(input::on_ime).on_popup_menu(popup::on_popup_menu);
+    let mut app = rune::App::new(spec)
+        .on_ime(input::on_ime)
+        .on_popup_menu(popup::on_popup_menu)
+        .on_open_url(|app, url, tx| app.open_incoming_url(url, tx));
     for item in tree_edit::menu_items(true) {
         app = app.menu_item(item);
     }
@@ -1041,12 +1066,14 @@ fn build_app() -> rune::App<App> {
         // a token revoked on the web shows when the app comes back to the front
         .on_focus(|app, focused, _tx| {
             if focused {
+                APP_VISIBLE.store(true, Ordering::SeqCst);
                 app.check_tokens();
             }
         })
         // Going to the background (iPadOS suspends the app shortly after): save the open note and
         // flush the workspace cache now instead of waiting for the 1 s autosave timer.
         .on_visibility(|app, visible, _tx| {
+            APP_VISIBLE.store(visible, Ordering::SeqCst);
             if !visible {
                 app.save_now();
                 app.git_finish();
@@ -1075,6 +1102,9 @@ fn build_app() -> rune::App<App> {
             let mut last_root = watch.lock().unwrap().clone();
             loop {
                 std::thread::sleep(Duration::from_secs(2));
+                if !APP_VISIBLE.load(Ordering::Relaxed) {
+                    continue;
+                }
                 let cur = watch.lock().unwrap().clone();
                 let Some(root) = cur.clone() else {
                     last_root = None;

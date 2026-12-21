@@ -421,15 +421,25 @@ impl App {
     }
 
     /// `open` an http(s)/mailto URL or a file with its default app; headless runs only record it.
-    /// On iOS URLs open through UIKit (`Tx::open_url`), which only handles web and mail links.
+    /// On iOS web/mail links open through UIKit (`Tx::open_url`) and local files preview in
+    /// Quick Look (`rune::ios::preview_file`).
     pub(crate) fn launch(&mut self, what: &str, tx: &mut Tx) {
         self.record(format!("open {what}"));
         if self.headless {
             return;
         }
         #[cfg(target_os = "ios")]
-        if let Err(e) = tx.open_url(what) {
-            self.record(format!("open {what}: {e}"));
+        {
+            let web = what.starts_with("http://") || what.starts_with("https://") || what.starts_with("mailto:");
+            let r = if web {
+                tx.open_url(what).map_err(|e| e.to_string())
+            } else {
+                rune::ios::preview_file(std::path::Path::new(what))
+            };
+            if let Err(e) = r {
+                self.record(format!("open {what}: {e}"));
+                self.show_toast(format!("Couldn't open {what}: {e}"));
+            }
         }
         #[cfg(not(target_os = "ios"))]
         {
@@ -439,6 +449,37 @@ impl App {
                 Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
                 Err(e) => eprintln!("grimoire: open {what}: {e}"),
             }
+        }
+    }
+
+    /// An incoming URL from the system (`App::on_open_url`): a local note or folder opened from
+    /// Files (Open in Place) opens its workspace at that note; a Grim workspace/note link opens
+    /// its remote workspace.
+    pub fn open_incoming_url(&mut self, url: &str, tx: &mut Tx) {
+        if let Some(path) = file_url_to_path(url) {
+            let path = PathBuf::from(path);
+            if path.is_dir() {
+                self.open_local(path, tx);
+                self.handled(tx);
+                return;
+            }
+            if path.is_file() && crate::files::is_note(&path) {
+                if let Some(dir) = path.parent().map(Path::to_path_buf) {
+                    let same = self.root.as_ref().is_some_and(|r| path.starts_with(r));
+                    if !same {
+                        self.open_local(dir, tx);
+                    }
+                    if path.is_file() {
+                        self.open_note(path.clone(), tx);
+                    }
+                    self.record(format!("incoming {}", path.display()));
+                    self.handled(tx);
+                }
+            }
+            return;
+        }
+        if let Ok(u) = crate::workspaces::parse_remote_url(url) {
+            self.open_remote(u.server, u.id, String::new(), u.note, tx);
         }
     }
 
@@ -456,6 +497,17 @@ impl App {
     fn rel(&self, p: &Path) -> String {
         self.root.as_deref().and_then(|r| p.strip_prefix(r).ok()).unwrap_or(p).display().to_string()
     }
+}
+
+/// Percent-decoded path of a `file://` URL (`file:///path`, `file://localhost/path`), else `None`.
+fn file_url_to_path(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    Some(crate::net::dec(path))
 }
 
 #[cfg(test)]

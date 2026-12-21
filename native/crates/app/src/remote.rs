@@ -477,7 +477,7 @@ pub fn entries(root: &Path, list: &[String]) -> Vec<Entry> {
 
 pub use crate::wsock::ToSock;
 
-/// The WebSocket URL of a note's room.
+/// The WebSocket URL of a note's room./// The WebSocket URL of a note's room.
 pub fn ws_url(server: &str, id: &str, path: &str) -> String {
     format!("{}&path={}", workspace_ws_url(server, id), net::enc(path))
 }
@@ -1283,7 +1283,7 @@ impl App {
         if !matches!(self.dialog, Some(crate::dialogs::Dialog::Open(_))) {
             self.close_switcher();
             let message = if cfg!(target_os = "ios") {
-                format!("Continue in Safari: sign in with Google there, then come back to Grim to finish signing in to {host}.")
+                format!("Continue in the sign-in sheet: sign in with Google there. This closes by itself once you're signed in to {host}.")
             } else {
                 format!("Continue in your browser: sign in with Google there. This closes by itself once you're signed in to {host}.")
             };
@@ -1309,18 +1309,19 @@ impl App {
                 h.update(move |app, tx| app.without_sign_in(gen_, &server, name, tx));
                 return;
             }
-            // iOS can't run `/usr/bin/open`: ask the main thread to open the URL through UIKit and
-            // wait for its answer (the browser then signs in and calls back on the loopback).
+            // iOS can't run `/usr/bin/open`: present an in-app SFSafariViewController on the main
+            // thread. The app stays foregrounded, so its loopback sign-in listener answers the
+            // browser's redirect while the sheet is open.
             #[cfg(target_os = "ios")]
             let open = {
                 let oh = h.clone();
                 move |url: &str| -> Result<(), String> {
                     let (done, wait) = std::sync::mpsc::channel();
                     let u = url.to_string();
-                    oh.update(move |_, tx| {
-                        let _ = done.send(tx.open_url(&u).map_err(|e| e.to_string()));
+                    oh.update(move |_, _tx| {
+                        let _ = done.send(rune::ios::open_in_app(&u));
                     });
-                    wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "opening the browser timed out".to_string())?
+                    wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "opening the sign-in sheet timed out".to_string())?
                 }
             };
             #[cfg(not(target_os = "ios"))]
@@ -1335,6 +1336,8 @@ impl App {
         if let Some(c) = self.switcher.connect_cancel.take() {
             c.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        #[cfg(target_os = "ios")]
+        rune::ios::dismiss_in_app_browser();
         self.switcher.connect_gen += 1;
         self.switcher.busy = None;
         self.after_sign_in = None;
@@ -1392,6 +1395,8 @@ impl App {
         if gen_ != self.switcher.connect_gen {
             return;
         }
+        #[cfg(target_os = "ios")]
+        rune::ios::dismiss_in_app_browser();
         self.switcher.busy = None;
         self.switcher.connect_cancel = None;
         let mut here = self.remote.as_ref().filter(|x| x.api.server == server).map(|x| (x.ws.clone(), x.note.clone().or_else(|| self.pending_note.clone())));
@@ -1817,7 +1822,7 @@ impl App {
         if self.no_workspaces && self.remote.is_none() && self.root.is_none() {
             return Some((
                 "No workspaces".into(),
-                "Open a folder on this Mac, or sign in to see your workspaces.".into(),
+                format!("Open a folder on {}, or sign in to see your workspaces.", crate::this_device()),
                 vec![Fix::OpenFolder, Fix::SignIn],
             ));
         }

@@ -100,9 +100,25 @@ orientations on iPad), shares files in place (`UIFileSharingEnabled`), and hides
   folder needs none (it is inside the sandbox and visible in Files).
 - **Background saves**: `App::on_visibility(false)` flushes the open note and workspace cache, so
   a quick app switch/termination does not lose the 1 s autosave window.
-- **Sign-in on iPad**: the sign-in dialog says to return to Grim after Google sign-in in Safari
-  (the loopback listener resumes and finishes the exchange when Grim becomes active again);
-  `Info.plist` has `NSLocalNetworkUsageDescription` for self-hosted servers on the LAN.
+- **Sign-in on iPad**: `App::start_connect` presents the sign-in URL in an in-app
+  `SFSafariViewController` (`rune::ios::open_in_app`), so Grim stays foregrounded and its loopback
+  listener answers the browser's redirect without the user switching apps; the sheet dismisses
+  itself when `connected` runs (or on Cancel). `Info.plist` has `NSLocalNetworkUsageDescription`
+  for self-hosted servers on the LAN.
+- **Local file links**: a link to a non-note file inside a local workspace (PDF, image, text…)
+  opens in Quick Look (`rune::ios::preview_file`) instead of failing to open a file URL; external
+  `http`/`https`/`mailto` links still go to Safari via `Tx::open_url`.
+- **Open in Place**: `Info.plist` declares Markdown documents (`net.daringfireball.markdown`,
+  Alternate rank) alongside `LSSupportsOpeningDocumentsInPlace` and `UIFileSharingEnabled`. Files
+  or other apps handing Grim a `.md` file forward its URL from `SceneDelegate`/`AppDelegate` into
+  `App::on_open_url`; `App::open_incoming_url` opens the note's folder as the workspace and the
+  note itself (holding the security-scoped URL active for the run). Workspace/note links arriving
+  the same way open their remote workspace.
+- **Battery / background**: the 2 s note-folder watcher and the caret blink skip work while
+  `App::on_visibility` reports the app hidden; going to the background saves immediately
+  (`on_visibility(false)` does `save_now` / `flush_disk`). iPad wording replaces "this Mac" with
+  "this iPad", the local "Share with an agent" card (which copied a sandbox path) is hidden, and
+  a failed folder picker shows an error instead of a typed-path prompt.
 - **Native menu bar / keyboard shortcuts**: `RuneViewController` (and Grim's `AppDelegate` via
   `RuneMenu`) implement `buildMenuWithBuilder:` through Rune's new `rune_ios_build_menu` FFI, so
   holding ⌘ on an iPad keyboard shows Grim's menu commands.

@@ -165,7 +165,7 @@ impl OpenChoice {
     pub fn label(self) -> &'static str {
         match self {
             OpenChoice::Folder => "Folder",
-            OpenChoice::NewFolder => "On this Mac",
+            OpenChoice::NewFolder => if cfg!(target_os = "ios") { "On this iPad" } else { "On this Mac" },
             OpenChoice::Remote => "URL",
             OpenChoice::NewRemote => "On a server",
             OpenChoice::GitHub => "GitHub repo",
@@ -725,9 +725,14 @@ fn delete_account_body(d: &DeleteAccountDlg, w: f32) -> Vec<El> {
                 .child(text(".".to_string()).key("del-email-post").font(sz).color(c(INK))),
         );
     }
+    let sign_ins = if cfg!(target_os = "ios") {
+        "Your account and all its sign-ins, including Grim on this iPad and connected MCP apps"
+    } else {
+        "Your account and all its sign-ins, including Grim for Mac and connected MCP apps"
+    };
     let mut list = col().key("del-list").w(w).gap(2.0);
     for (n, line) in [
-        "Your account and all its sign-ins, including Grim for Mac and connected MCP apps",
+        sign_ins,
         "The workspaces you created, with their notes and history",
     ]
     .into_iter()
@@ -815,7 +820,7 @@ fn open_body(d: &OpenDlg, w: f32) -> Vec<El> {
     let mut kids: Vec<El> = Vec::new();
     let no_server = d.gh_servers.is_empty();
     match d.choice {
-        OpenChoice::Folder => kids.push(p("Open a folder of Markdown notes on this Mac.", "open-folder-text", pw)),
+        OpenChoice::Folder => kids.push(p(format!("Open a folder of Markdown notes on {}.", crate::this_device()), "open-folder-text", pw)),
         OpenChoice::Remote => {
             let placeholder = format!("{}app/…", d.server.as_deref().map_or_else(|| crate::actions::DEFAULT_SERVER.to_string(), |s| format!("{}/", s.trim_end_matches('/'))));
             kids.push(col().key("dlg-field").gap(6.0).child(label("URL", "dlg-label")).child(field("open-url", &d.url, &placeholder, 0, pw, crate::actions::submit_open)));
@@ -841,7 +846,7 @@ fn open_body(d: &OpenDlg, w: f32) -> Vec<El> {
                 ),
             );
             kids.push(col().key("dlg-field").gap(6.0).child(label("Name", "dlg-label")).child(field("open-name", &d.folder_name, "", 3, pw, crate::actions::submit_open)));
-            kids.push(hint("A new workspace on this Mac: a folder of Markdown notes.", "dlg-hint", pw));
+            kids.push(hint(format!("A new workspace on {}: a folder of Markdown notes.", crate::this_device()), "dlg-hint", pw));
         }
         OpenChoice::NewRemote => {
             kids.push(col().key("open-server").gap(6.0).child(label("Server", "open-server-label")).child(field("open-server-url", &d.server_url, crate::actions::DEFAULT_SERVER, 5, pw, crate::actions::submit_open)));
@@ -981,7 +986,7 @@ fn share_body(d: &ShareDlg, copied: Option<&str>, w: f32) -> Vec<El> {
     // the web's `.share-modal .modal-actions`: 20 pt above (14 of the body's gap, 6 here)
     if d.local.is_some() {
         let kids = vec![
-            hint("Give this prompt to an agent on this Mac. It reads and edits the notes in this folder directly; Grim shows its changes as they happen.", "share-local-hint", w).mb(4.0),
+            hint(format!("Give this prompt to an agent on {}. It reads and edits the notes in this folder directly; Grim shows its changes as they happen.", crate::this_device()), "share-local-hint", w).mb(4.0),
             prompt_button("share-prompt", true, crate::actions::copy_agent_prompt, copied),
         ];
         return vec![share_sec("share-local", "This folder", kids, w), done];

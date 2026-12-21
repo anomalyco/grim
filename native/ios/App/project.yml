@@ -34,6 +34,8 @@ targets:
       - sdk: Network.framework
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
+      - sdk: SafariServices.framework
+      - sdk: QuickLook.framework
     info:
       path: Info.plist
       properties:
@@ -48,6 +50,12 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Markdown Note
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - net.daringfireball.markdown
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations:
