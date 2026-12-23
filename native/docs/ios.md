@@ -25,11 +25,15 @@ The iPad has to be unlocked to launch; if launching fails, open Grim from its Ho
 launch may ask to trust the developer certificate under Settings > General > VPN & Device Management).
 
 `ios/build.sh` runs `cargo build -p grimoire --lib --target aarch64-apple-ios[-sim]`, copies Rune's
-Swift package from the Rune checkout (`RUNE_DIR`, default `worktrees/rune-dev` beside `native/`,
-the same checkout `crates/app/Cargo.toml` points at) to `ios/RuneView/`, wraps
+Swift package from the upstream Rune checkout Cargo fetched for `crates/app/Cargo.toml`'s `rune`
+git dependency (found through `cargo metadata`, or set `RUNE_DIR`) to `ios/RuneView/`, wraps
 `target/<triple>/<profile>/libgrimoire.a` + `ios/include` in `ios/RuneView/RuneView.xcframework`,
 and builds `ios/App/Grim.xcodeproj` (generated from `ios/App/project.yml` by XcodeGen; the
 project is committed). `ios/RuneView/` and `ios/build/` are generated and gitignored.
+
+Host services Rune does not expose — the in-app browser, Quick Look previews, folder security-scoped
+bookmarks and the responder paste action — are app-side Swift helpers in `ios/App/HostController.swift`
+(`@_cdecl("grim_…")` entry points), called from `crates/app/src/ios_host.rs`.
 
 The app exports one C function from Rust:
 
@@ -85,9 +89,9 @@ orientations on iPad), and shares files in place (`UIFileSharingEnabled`).
   `AppSpec::poll` hook) calls `Tx::scroll_into_view("caret")` once the inset has landed.
 - **Touch editing menu** (`edit_menu.rs`): long-pressing a word on the page selects it (or keeps a
   selection the press lands inside) and opens Rune's in-window menu with Cut, Copy, Paste, Select
-  All, Undo and Redo. Paste goes through UIKit's responder `paste:` action (`rune::ios::request_paste_action`)
-  so iOS authorizes the clipboard read without the "Allow Paste" alert; the root view also has
-  `El::on_paste_content` so Cmd-V on a hardware keyboard uses the same responder-paste path.
+  All, Undo and Redo. Paste asks UIKit's responder chain to perform `paste:` (through the app-side
+  host bridge) so iOS authorizes the clipboard read without the "Allow Paste" alert; the root view
+  also has `El::on_paste_content` so Cmd-V on a hardware keyboard uses the same responder-paste path.
 - **Touch lists act on release, not finger-down** (`sidebar.rs`, `switcher.rs`, `filesearch.rs`,
   `history.rs`, `dialogs.rs`, `popup.rs`): rows and buttons use `El::on_press`, so a pan that
   scrolls a list or a long-press that opens a row menu never opens/toggles the row underneath.
@@ -102,21 +106,21 @@ orientations on iPad), and shares files in place (`UIFileSharingEnabled`).
   scroll their body when the software keyboard leaves less vertical room. Local delete on iOS
   removes the note/folder directly (there is no system Trash inside the app sandbox) after the
   confirmation dialog; macOS still moves it to `~/.Trash`.
-- **Folder bookmarks** (`workspaces.rs` `bookmarks`, Rune `rune::ios::security_scoped_bookmark` /
-  `resolve_security_scoped_bookmark`): a folder picked from Files gets a security-scoped bookmark
-  stored in `workspaces.json` (hex) and resolved on launch before any path check, so an
-  iCloud/Files folder stays usable after the app is killed. The default `~/Documents/Grimoire`
-  folder needs none (it is inside the sandbox and visible in Files).
+- **Folder bookmarks** (`workspaces.rs` `bookmarks`; Swift helpers in `HostController.swift` via
+  `ios_host.rs`): a folder picked from Files gets a security-scoped bookmark stored in
+  `workspaces.json` (hex) and resolved on launch before any path check, so an iCloud/Files folder
+  stays usable after the app is killed. The default `~/Documents/Grimoire` folder needs none (it is
+  inside the sandbox and visible in Files).
 - **Background saves**: `App::on_visibility(false)` flushes the open note and workspace cache, so
   a quick app switch/termination does not lose the 1 s autosave window.
 - **Sign-in on iPad**: `App::start_connect` presents the sign-in URL in an in-app
-  `SFSafariViewController` (`rune::ios::open_in_app`), so Grim stays foregrounded and its loopback
-  listener answers the browser's redirect without the user switching apps; the sheet dismisses
-  itself when `connected` runs (or on Cancel). `Info.plist` has `NSLocalNetworkUsageDescription`
-  for self-hosted servers on the LAN.
+  `SFSafariViewController` (through the app-side host bridge), so Grim stays foregrounded and its
+  loopback listener answers the browser's redirect without the user switching apps; the sheet
+  dismisses itself when `connected` runs (or on Cancel). `Info.plist` has
+  `NSLocalNetworkUsageDescription` for self-hosted servers on the LAN.
 - **Local file links**: a link to a non-note file inside a local workspace (PDF, image, text…)
-  opens in Quick Look (`rune::ios::preview_file`) instead of failing to open a file URL; external
-  `http`/`https`/`mailto` links still go to Safari via `Tx::open_url`.
+  opens in Quick Look (through the app-side host bridge) instead of failing to open a file URL;
+  external `http`/`https`/`mailto` links still go to Safari via `Tx::open_url`.
 - **Open in Place**: `Info.plist` declares Markdown documents (`net.daringfireball.markdown`,
   Alternate rank) alongside `LSSupportsOpeningDocumentsInPlace` and `UIFileSharingEnabled`. Files
   or other apps handing Grim a `.md` file forward its URL from `SceneDelegate`/`AppDelegate` into
@@ -128,9 +132,6 @@ orientations on iPad), and shares files in place (`UIFileSharingEnabled`).
   (`on_visibility(false)` does `save_now` / `flush_disk`). iPad wording replaces "this Mac" with
   "this iPad", the local "Share with an agent" card (which copied a sandbox path) is hidden, and
   a failed folder picker shows an error instead of a typed-path prompt.
-- **Native menu bar / keyboard shortcuts**: `RuneViewController` (and Grim's `AppDelegate` via
-  `RuneMenu`) implement `buildMenuWithBuilder:` through Rune's new `rune_ios_build_menu` FFI, so
-  holding ⌘ on an iPad keyboard shows Grim's menu commands.
 - **Touch on the page** (`render.rs` `"surface"`: `.touch_drag_axis(true)`, `input::surface_drag`):
   a finger that moves mostly up/down pans the page (Rune cancels the `on_drag` gesture at the slop);
   one that moves mostly sideways drags the surface and selects text. `surface_drag` holds a touch press

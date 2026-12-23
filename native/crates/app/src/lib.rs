@@ -55,6 +55,8 @@ mod theme;
 mod toasts;
 mod tree_edit;
 mod uploads;
+#[cfg(target_os = "ios")]
+mod ios_host;
 mod variant;
 #[cfg(not(target_os = "ios"))]
 mod voice;
@@ -363,7 +365,7 @@ impl App {
         // A folder picked from Files on iOS: remember its security-scoped bookmark under the
         // canonical path so it can be reopened after relaunch.
         #[cfg(target_os = "ios")]
-        let bookmark = rune::ios::security_scoped_bookmark(&dir);
+        let bookmark = crate::ios_host::security_scoped_bookmark(&dir);
         let root = std::fs::canonicalize(&dir).unwrap_or(dir);
         #[cfg(target_os = "ios")]
         if let Some(data) = bookmark {

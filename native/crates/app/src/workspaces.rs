@@ -299,7 +299,7 @@ impl Store {
         {
             let mut moved: Vec<(String, String)> = Vec::new();
             for (path, data) in &mut s.bookmarks {
-                if let Ok((resolved, refreshed)) = rune::ios::resolve_security_scoped_bookmark(data) {
+                if let Ok((resolved, refreshed)) = crate::ios_host::resolve_security_scoped_bookmark(data) {
                     if let Some(new) = refreshed {
                         *data = new;
                     }
@@ -424,7 +424,7 @@ impl Store {
                 let Some(i) = old else { return };
                 self.bookmarks.remove(i);
                 #[cfg(target_os = "ios")]
-                rune::ios::stop_security_scoped_access(path);
+                crate::ios_host::stop_security_scoped_access(path);
             }
         }
         self.save();

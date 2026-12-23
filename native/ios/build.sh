@@ -17,8 +17,9 @@
 #             Unlock the iPad first; the first launch may ask to trust the developer certificate.
 #   --regen   regenerate App/Grim.xcodeproj from App/project.yml with xcodegen.
 #
-# Rune is the checkout the desktop app builds against too: worktrees/rune-dev beside native/
-# (override with RUNE_DIR). Needs Xcode with an iOS SDK, the Rust targets aarch64-apple-ios-sim
+# Rune is the upstream `dev` git dependency in crates/app/Cargo.toml (Cargo fetches it, pinned by
+# Cargo.lock). build.sh finds that checkout through `cargo metadata`; set RUNE_DIR to override.
+# Needs Xcode with an iOS SDK, the Rust targets aarch64-apple-ios-sim
 # (and aarch64-apple-ios for device/all): `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 # The generated ios/RuneView/ (Rune's Swift package + our xcframework) and ios/build/ are not
 # committed.
@@ -26,8 +27,6 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 native="$(cd "$here/.." && pwd)"
-root="$(cd "$native/.." && pwd)"
-rune="${RUNE_DIR:-$root/worktrees/rune-dev}"
 bundle_id=co.anoma.grimoire.ios
 
 mode=sim
@@ -57,6 +56,25 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$(uname)" == Darwin ]] || die "must run on macOS"
+if [[ -n "${RUNE_DIR:-}" ]]; then
+  rune="$RUNE_DIR"
+else
+  rune="$(
+    cd "$native"
+    cargo metadata --format-version 1 2>/dev/null |
+      python3 -c '
+import json, os, sys
+
+packages = json.load(sys.stdin)["packages"]
+manifest = next(p["manifest_path"] for p in packages if p["name"] == "rune")
+root = os.path.dirname(manifest)
+while root != os.path.dirname(root) and not os.path.isfile(os.path.join(root, "ios", "RuneView", "Package.swift")):
+    root = os.path.dirname(root)
+print(root)
+'
+  )" || rune=""
+  [[ -n "$rune" ]] || die "couldn't find Rune's checkout from Cargo (set RUNE_DIR)"
+fi
 [[ -f "$rune/ios/RuneView/Package.swift" ]] || die "Rune's iOS Swift package not found at $rune/ios/RuneView (set RUNE_DIR to a Rune checkout with iOS support)"
 command -v xcodebuild >/dev/null || die "xcodebuild not found (install Xcode)"
 

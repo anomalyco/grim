@@ -4,23 +4,25 @@ Researched against `~/projects/rune` at `960f2c3` (Rune 0.0.1, parley 0.12, wini
 Paths below are relative to `~/projects/rune/crates/rune/src/` unless they say otherwise.
 The spike in `spikes/rune-editor-spike/` proves each point; its PNGs are in `docs/img/rune-spike/`.
 
-> **Current (2026-12-20): the app builds against Rune `dev`**, worktree `~/Developer/grim/worktrees/rune-dev`
-> (branch `dev` at `ce741333d3`), which has our patches landed in dev's own form and, since the notes
-> below were written, replaced Parley with its own text engine (`El::ime_cursor` / `App::on_ime` are
-> still how the app composes text). Rune now also ships an iOS shell (`rune::ios::view_app`,
-> `ios/RuneView`), which the iPad target of Grim uses; the API list for that is in
-> [ios.md](ios.md). **Describing the pre-dev Rune (`~/projects/rune` at `960f2c3`):** the
-> `grimoire-patches` branch (worktree `~/projects/worktrees/rune-grimoire`) and its section at the end
-> are obsolete, kept for history only. Sections 1–8 describe upstream Rune at `960f2c3` and still say
-> Parley where the app now uses Rune's `TextSystem` / `BrokenParagraph` (see `layout.rs`).
+> **Current (2026-12-23): the app builds against upstream Rune `dev`** (`anomalyco/rune`, fetched by
+> Cargo as a git dependency and pinned in `native/Cargo.lock`), which has our patches landed in dev's
+> own form and, since the notes below were written, replaced Parley with its own text engine
+> (`El::ime_cursor` / `App::on_ime` are still how the app composes text). Rune now also ships an iOS
+> shell (`rune::ios::view_app`, `ios/RuneView`), which the iPad target of Grim uses; the API list for
+> that is in [ios.md](ios.md), and the iPad-only host services (folder bookmarks, in-app browser, Quick
+> Look, responder paste) live in the app's own Swift host bridge, not in Rune. **Describing the pre-dev
+> Rune (`~/projects/rune` at `960f2c3`):** the `grimoire-patches` branch (worktree
+> `~/projects/worktrees/rune-grimoire`) and its section at the end are obsolete, kept for history only.
+> Sections 1–8 describe upstream Rune at `960f2c3` and still say Parley where the app now uses Rune's
+> `TextSystem` / `BrokenParagraph` (see `layout.rs`).
 
 ## Rune dev (what the app uses now)
 
-`crates/app/Cargo.toml`: on macOS `rune = { path = "../../../worktrees/rune-dev/crates/rune", features =
-["native-file-dialog"] }`, on iOS `rune = { path = "../../../worktrees/rune-dev/crates/rune" }` (the
-UIKit file picker replaces the AppKit feature); plus `image` with `gif`, `webp`, `bmp`, `tiff` (Cargo
-feature unification makes Rune's decoder read them; Rune itself enables PNG and JPEG, and SVG through
-resvg). Voice (`str0m`, `objc2-avf-*`) is a macOS-only dependency block.
+`crates/app/Cargo.toml`: on macOS `rune = { git = "https://github.com/anomalyco/rune.git", branch =
+"dev", features = ["native-file-dialog"] }`, on iOS `rune = { git = "https://github.com/anomalyco/rune.git",
+branch = "dev" }` (the UIKit file picker replaces the AppKit feature); plus `image` with `gif`, `webp`,
+`bmp`, `tiff` (Cargo feature unification makes Rune's decoder read them; Rune itself enables PNG and
+JPEG, and SVG through resvg). Voice (`str0m`, `objc2-avf-*`) is a macOS-only dependency block.
 
 | Need | dev API | Notes |
 |---|---|---|

@@ -29,12 +29,10 @@ core-foundation = "0.10"
 mio = { version = "1", features = ["os-poll", "os-ext"] }
 tungstenite = { version = "0.28", features = ["native-tls"] }
 
-# macOS: Rune with the AppKit native file dialog + the experimental voice stack (src/voice/).
+# macOS: Rune's upstream `dev` branch with the AppKit native file dialog + the experimental
+# voice stack (src/voice/). `native-file-dialog` gives Tx::open_folder its NSOpenPanel.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
-# Rune's `dev` branch (worktree off origin/dev, which has our landed patches: Tx::key_base, Tx::set_title,
-# Tx::open_folder, Drag::clicks, Tx::drop_point/El::on_drop_move, App::on_ime/El::ime_cursor); see
-# docs/rune-capabilities.md. `native-file-dialog` gives Tx::open_folder its NSOpenPanel.
-rune = { path = "../../../worktrees/rune-dev/crates/rune", features = ["native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune.git", branch = "dev", features = ["native-file-dialog"] }
 # Experimental voice sessions: WebRTC without IO of its own (str0m, Apple's crypto), the microphone and
 # speaker through AVAudioEngine with voice processing (echo cancellation), and the mic permission. Opus is libopus,
 # linked statically (build.rs).
@@ -46,7 +44,8 @@ objc2-avf-audio = { version = "0.3", features = ["AVAudioEngine", "AVAudioNode",
 objc2-av-foundation = { version = "0.3", features = ["AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-core-audio-types = "0.3"
 
-# iOS / iPadOS: Rune's UIKit shell (RuneView); its document picker handles Tx::open_folder, so the AppKit
-# `native-file-dialog` feature is not used. Voice sessions are a Mac feature for now.
+# iOS / iPadOS: Rune's upstream `dev` branch, whose UIKit shell (RuneView) provides view_app and the
+# document picker, so the AppKit `native-file-dialog` feature is not used. Voice sessions are a
+# Mac feature for now.
 [target.'cfg(target_os = "ios")'.dependencies]
-rune = { path = "../../../worktrees/rune-dev/crates/rune" }
+rune = { git = "https://github.com/anomalyco/rune.git", branch = "dev" }

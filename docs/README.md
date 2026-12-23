@@ -26,11 +26,9 @@ This is a monorepo with the histories of both original repos:
 
 For now the Mac app is still developed in its own working repo (`~/projects/grimoire-native` on the Mac), and `native/` here is synced from its `main` with `scripts/sync-native.sh` (history rewritten under `native/`, then `native/` here replaced by it as one "Sync native <sha>" commit; `main` allows no merge commits). Don't edit `native/` here until the Mac app's development moves into a grim checkout.
 
-The Mac app builds against Rune's `dev` branch through a path dependency in `native/crates/app/Cargo.toml` (`../../../worktrees/rune-dev/crates/rune`). From this repo that path is `worktrees/rune-dev` at the repo root (ignored by Git). Clone Rune there, or symlink an existing checkout:
+The native app builds against Rune's upstream `dev` branch through a git dependency in `native/crates/app/Cargo.toml` (`git = "https://github.com/anomalyco/rune.git", branch = "dev"`, pinned in `native/Cargo.lock`). Cargo fetches it; no separate Rune checkout is needed. The iPad build (`native/ios/build.sh`) finds Rune's `ios/RuneView` Swift package in that fetched checkout through `cargo metadata` (or `RUNE_DIR`):
 
 ```bash
-git clone -b dev https://github.com/anomalyco/rune.git worktrees/rune-dev
-# or: ln -s ~/projects/worktrees worktrees
 cd native && cargo build -p grimoire
 ```
 

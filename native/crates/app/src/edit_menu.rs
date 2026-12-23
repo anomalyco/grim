@@ -82,7 +82,11 @@ pub fn surface_secondary(app: &mut App, p: PointerEvent, tx: &mut Tx) {
                 // Go through UIKit's responder paste on iOS so the clipboard read is
                 // system-authenticated (no "Allow Paste" alert / denied read).
                 #[cfg(target_os = "ios")]
-                rune::ios::request_paste_action();
+                {
+                    if !crate::ios_host::request_paste_action() {
+                        tx.request_paste();
+                    }
+                }
                 #[cfg(not(target_os = "ios"))]
                 tx.request_paste();
                 app.handled(tx);

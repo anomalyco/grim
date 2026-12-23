@@ -1,12 +1,12 @@
 # The app crate (`crates/app`, package `grimoire`)
 
-Phase 1 of the native port: `editor-core` drawn with Rune. Built against Rune's `dev` branch, checked
-out as the worktree `~/projects/worktrees/rune-dev` (branch `grimoire-app-dev` at `origin/dev`;
-`rune = { path = "../../../worktrees/rune-dev/crates/rune", features = ["native-file-dialog"] }`). The
-APIs it uses are listed in `docs/rune-capabilities.md`, "Rune dev". (The old `grimoire-patches` branch,
-worktree `~/projects/worktrees/rune-grimoire`, is obsolete.) In the code a folder of notes, local or
-remote, is a *workspace* (`WsRef`, `workspaces.rs`, the server's `/api/workspaces`); the UI always says
-**folder**, as the web app does.
+Phase 1 of the native port: `editor-core` drawn with Rune. Built against upstream Rune's `dev`
+branch, fetched by Cargo as a git dependency (`rune = { git = "https://github.com/anomalyco/rune.git",
+branch = "dev", features = ["native-file-dialog"] }` on macOS; no `native-file-dialog` on iOS),
+pinned in `native/Cargo.lock`. The APIs it uses are listed in `docs/rune-capabilities.md`, "Rune dev".
+(The old `grimoire-patches` branch, worktree `~/projects/worktrees/rune-grimoire`, is obsolete.) In
+the code a folder of notes, local or remote, is a *workspace* (`WsRef`, `workspaces.rs`, the server's
+`/api/workspaces`); the UI always says **folder**, as the web app does.
 
 ```sh
 cargo build --release -p grimoire

@@ -1319,7 +1319,7 @@ impl App {
                     let (done, wait) = std::sync::mpsc::channel();
                     let u = url.to_string();
                     oh.update(move |_, _tx| {
-                        let _ = done.send(rune::ios::open_in_app(&u));
+                        let _ = done.send(crate::ios_host::open_in_app(&u));
                     });
                     wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "opening the sign-in sheet timed out".to_string())?
                 }
@@ -1337,7 +1337,7 @@ impl App {
             c.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         #[cfg(target_os = "ios")]
-        rune::ios::dismiss_in_app_browser();
+        crate::ios_host::dismiss_in_app_browser();
         self.switcher.connect_gen += 1;
         self.switcher.busy = None;
         self.after_sign_in = None;
@@ -1396,7 +1396,7 @@ impl App {
             return;
         }
         #[cfg(target_os = "ios")]
-        rune::ios::dismiss_in_app_browser();
+        crate::ios_host::dismiss_in_app_browser();
         self.switcher.busy = None;
         self.switcher.connect_cancel = None;
         let mut here = self.remote.as_ref().filter(|x| x.api.server == server).map(|x| (x.ws.clone(), x.note.clone().or_else(|| self.pending_note.clone())));

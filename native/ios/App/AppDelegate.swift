@@ -20,11 +20,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return configuration
     }
 
-    override func buildMenu(with builder: UIMenuBuilder) {
-        super.buildMenu(with: builder)
-        RuneMenu.build(into: builder)
-    }
-
     func application(
         _ app: UIApplication,
         open url: URL,

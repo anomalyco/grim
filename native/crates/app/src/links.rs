@@ -422,7 +422,7 @@ impl App {
 
     /// `open` an http(s)/mailto URL or a file with its default app; headless runs only record it.
     /// On iOS web/mail links open through UIKit (`Tx::open_url`) and local files preview in
-    /// Quick Look (`rune::ios::preview_file`).
+    /// Quick Look through the app's Swift host bridge.
     pub(crate) fn launch(&mut self, what: &str, tx: &mut Tx) {
         self.record(format!("open {what}"));
         if self.headless {
@@ -434,7 +434,7 @@ impl App {
             let r = if web {
                 tx.open_url(what).map_err(|e| e.to_string())
             } else {
-                rune::ios::preview_file(std::path::Path::new(what))
+                crate::ios_host::preview_file(std::path::Path::new(what))
             };
             if let Err(e) = r {
                 self.record(format!("open {what}: {e}"));
