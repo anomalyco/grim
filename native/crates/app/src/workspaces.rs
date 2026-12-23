@@ -5,6 +5,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "ios"))]
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
@@ -181,6 +182,33 @@ pub struct Store {
     /// Workspaces whose first sign-in welcome was shown (`<server> <id>`: the account's own, just made), so a retry
     /// or relaunch doesn't show it again.
     pub welcomed: Vec<String>,
+    /// Security-scoped folder bookmarks (iOS): folder path -> bookmark bytes, so a folder picked
+    /// from the Files app stays accessible after relaunch.
+    pub bookmarks: Vec<(String, Vec<u8>)>,
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    let val = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let bytes = text.as_bytes();
+    (0..bytes.len() / 2).map(|i| Some((val(bytes[2 * i])? << 4) | val(bytes[2 * i + 1])?)).collect()
 }
 
 /// How many folders' open/closed state is remembered (the web keeps the newest 500).
@@ -256,6 +284,43 @@ impl Store {
         let Some(d) = &s.dir else { return s };
         let Ok(text) = std::fs::read_to_string(d.join("workspaces.json")) else { return s };
         let Ok(v) = serde_json::from_str::<Value>(&text) else { return s };
+        if let Some(a) = v["bookmarks"].as_array() {
+            for e in a {
+                if let (Some(p), Some(h)) = (e[0].as_str(), e[1].as_str())
+                    && let Some(bytes) = hex_decode(h)
+                {
+                    s.bookmarks.push((p.to_string(), bytes));
+                }
+            }
+        }
+        // Resolve remembered folder bookmarks before touching any local workspace paths: an
+        // outside-the-sandbox folder is unreadable until its security-scoped access is active.
+        #[cfg(target_os = "ios")]
+        {
+            let mut moved: Vec<(String, String)> = Vec::new();
+            for (path, data) in &mut s.bookmarks {
+                if let Ok((resolved, refreshed)) = crate::ios_host::resolve_security_scoped_bookmark(data) {
+                    if let Some(new) = refreshed {
+                        *data = new;
+                    }
+                    let resolved = std::fs::canonicalize(&resolved).map(|p| p.to_string_lossy().into_owned()).unwrap_or(resolved);
+                    if resolved != *path {
+                        moved.push((path.clone(), resolved.clone()));
+                        *path = resolved;
+                    }
+                }
+            }
+            if !moved.is_empty() {
+                for (w, _) in &mut s.recent {
+                    if let WsRef::Local { path } = w {
+                        let old = path.to_string_lossy().into_owned();
+                        if let Some((_, new)) = moved.iter().find(|(o, _)| *o == old) {
+                            *path = PathBuf::from(new);
+                        }
+                    }
+                }
+            }
+        }
         if let Some(a) = v["recent"].as_array() {
             // local folders by their real path (a relative or symlinked spelling is the same folder), each once
             for (mut w, note) in a.iter().filter_map(WsRef::from_json) {
@@ -332,11 +397,37 @@ impl Store {
             "folds": self.folds.iter().map(|(p, keys)| json!([p, keys])).collect::<Vec<_>>(),
             "git": self.git.iter().map(|(p, on)| json!([p, on])).collect::<Vec<_>>(),
             "welcomed": self.welcomed,
+            "bookmarks": self.bookmarks.iter().map(|(p, b)| json!([p, hex_encode(b)])).collect::<Vec<_>>(),
         });
         let text = serde_json::to_string_pretty(&v).unwrap_or_default();
         if let Err(e) = std::fs::create_dir_all(d).and_then(|()| crate::doc::write(&d.join("workspaces.json"), &text)) {
             eprintln!("grimoire: {}: {e}", d.display());
         }
+    }
+
+    /// Remember (or forget, with `None`) the security-scoped bookmark for local folder `path`.
+    pub fn set_bookmark(&mut self, path: &Path, data: Option<Vec<u8>>) {
+        let key = path.to_string_lossy().into_owned();
+        let old = self.bookmarks.iter().position(|(p, _)| *p == key);
+        match data {
+            Some(bytes) => {
+                if old.is_some_and(|i| self.bookmarks[i].1 == bytes) {
+                    return;
+                }
+                if let Some(i) = old {
+                    self.bookmarks[i].1 = bytes;
+                } else {
+                    self.bookmarks.push((key, bytes));
+                }
+            }
+            None => {
+                let Some(i) = old else { return };
+                self.bookmarks.remove(i);
+                #[cfg(target_os = "ios")]
+                crate::ios_host::stop_security_scoped_access(path);
+            }
+        }
+        self.save();
     }
 
     /// `w` becomes the most recent (with the note open in it). A remote one without a title keeps the
@@ -762,6 +853,7 @@ pub mod keychain {
     }
 
     /// A secret that isn't an app token (the voice sessions' API keys, `voice::auth`): read without the token check.
+    #[cfg(not(target_os = "ios"))]
     pub fn get_secret(account: &str) -> Option<String> {
         [true, false].into_iter().find_map(|protected| passwords::generic_password(opts(account, protected)).ok()).and_then(|b| String::from_utf8(b).ok())
     }
@@ -804,7 +896,8 @@ pub mod keychain {
 }
 
 /// An item an older build made through `/usr/bin/security` (its ACL trusts that tool, so reading it there asks
-/// nothing).
+/// nothing). iOS has no `/usr/bin/security` and never made those items.
+#[cfg(not(target_os = "ios"))]
 fn cli_get(server: &str) -> Option<String> {
     let out = Command::new("/usr/bin/security")
         .args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", server, "-w"])
@@ -815,6 +908,12 @@ fn cli_get(server: &str) -> Option<String> {
     (out.status.success() && valid_token(&t)).then_some(t)
 }
 
+#[cfg(target_os = "ios")]
+fn cli_get(_server: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(target_os = "ios"))]
 fn cli_remove(server: &str) {
     let _ = Command::new("/usr/bin/security")
         .args(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", server])
@@ -822,6 +921,9 @@ fn cli_remove(server: &str) {
         .stderr(Stdio::null())
         .status();
 }
+
+#[cfg(target_os = "ios")]
+fn cli_remove(_server: &str) {}
 
 /// Tokens are opaque, but only printable ASCII without spaces or quotes is accepted.
 pub fn valid_token(t: &str) -> bool {

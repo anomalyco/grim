@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use rune::{Drag, El, Key, KeyEvent, Phase, ScrollSpec, Shape, TextEdit, TextStyle, Transition, Tx, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, Shape, TextEdit, TextStyle, Transition, Tx, col, el, row, text, text_input};
 
 use crate::App;
 use crate::files::Row;
@@ -23,7 +23,7 @@ thread_local! {
     static WIN_W: Cell<f32> = const { Cell::new(1000.0) };
 }
 
-const ROW_H: f32 = 28.0;
+const ROW_H: f32 = if cfg!(target_os = "ios") { 36.0 } else { 28.0 };
 /// Rows are inset from the sidebar's edges.
 const ROW_INSET: f32 = 8.0;
 /// Indentation per tree level.
@@ -61,7 +61,8 @@ impl App {
         if self.renaming.is_some() {
             self.submit_rename(tx);
         }
-        // a click on a row gives the tree the keys, on that row
+        // a click on a row gives the tree the keys, on that row (and leaves editing on iOS)
+        self.editing = false;
         self.tree_focus = true;
         self.tree_cur = Some(path.to_path_buf());
         if dir {
@@ -307,11 +308,9 @@ fn tools(app: &App) -> El {
         .center_y()
         .radius(6.0)
         .hover(c(TINT_HOVER))
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.new_note(tx);
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.new_note(tx);
+            app.handled(tx);
         })
         .child(plus)
         .child(label);
@@ -340,14 +339,12 @@ fn row_el(r: &Row, active: bool, focused: bool, menu: bool, people: &[crate::hea
         .h(ROW_H)
         .ml(ROW_INSET)
         .radius(6.0)
-        .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            // Ctrl-click is a right-click (`on_secondary_press`).
-            if d.phase != Phase::Down || tx.mods().ctrl {
-                return;
-            }
+        // Activation happens on a tap lift, not on finger-down: a touch that starts a pan
+        // (scrolling the tree) or a long-press (the row menu) never opens or toggles the row.
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             app.row_down(&path, dir, tx);
         })
-        // right-click, Ctrl-click, two-finger click: the menu at the pointer
+        // right-click, Ctrl-click, two-finger click or touch long-press: the menu at the pointer
         .on_secondary_press(move |app: &mut App, press, tx: &mut Tx| {
             app.row_menu(rel.clone(), press, tx);
             app.handled(tx);
@@ -495,14 +492,13 @@ fn more_button(r: &Row, w: f32, lit: bool) -> El {
         .radius(4.0)
         .hover(c(TINT_ACTIVE))
         .child(el().key(format!("more-dots:{}", r.rel)).size(MORE, MORE).group_opacity(0.6, 1.0).child(dot(0)).child(dot(1)).child(dot(2)))
-        .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.row_menu(rel.clone(), format!("row:{rel}"), tx);
-                app.handled(tx);
-            }
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            app.row_menu(rel.clone(), format!("row:{rel}"), tx);
+            app.handled(tx);
         });
     let slot = el().key(format!("more-slot:{}", r.rel)).size(MORE, MORE).absolute(w - MORE - 4.0, (ROW_H - MORE) / 2.0).child(button);
-    if lit { slot } else { slot.group_opacity(0.0, 1.0) }
+    // Touch has no hover: show the row's ⋯ button on iOS so the menu is discoverable.
+    if lit || cfg!(target_os = "ios") { slot } else { slot.group_opacity(0.0, 1.0) }
 }
 
 /// The row being renamed (a note or a folder): a field in place of its name.

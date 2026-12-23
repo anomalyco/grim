@@ -24,6 +24,16 @@ use crate::theme::*;
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let m = ev.mods;
+    // An in-window pop-up menu (iPadOS): Esc dismisses it (Rune answers it as a cancel).
+    if let Some(menu) = &app.menu {
+        if !menu.is_open() {
+            app.menu = None;
+        } else if matches!(ev.key, Key::Escape) {
+            app.menu = None;
+            tx.resolve_popup_menu(None);
+            return app.handled(tx);
+        }
+    }
     // A dialog has the keys: Esc closes it, Return confirms a confirm dialog, its fields take the rest.
     if let Some(d) = &app.dialog {
         app.marked = None;
@@ -189,8 +199,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return keyed(app, tx);
             }
             'v' => {
-                // read off the event thread: text, or images (a screenshot, files copied in Finder)
-                tx.read_clipboard(|app: &mut App, content, tx| crate::uploads::paste(app, content, tx));
+                // The root on_paste_content handler pastes text or images (a screenshot, files
+                // copied in the Files app). On iOS this goes through Rune's responder paste path
+                // and reads the pasteboard without the "Allow Paste" alert.
+                tx.request_paste();
                 return true;
             }
             's' => {
@@ -267,7 +279,11 @@ fn bound(app: &App, key: EKey, mods: EMods) -> bool {
 }
 
 /// After a keyboard edit or move: the usual bookkeeping, and the caret scrolls into view.
-fn keyed(app: &mut App, tx: &mut Tx) -> bool {
+pub(crate) fn keyed(app: &mut App, tx: &mut Tx) -> bool {
+    app.editing = true;
+    if cfg!(target_os = "ios") {
+        app.kb_reveal.set(true);
+    }
     tx.scroll_into_view("caret");
     app.handled(tx)
 }
@@ -294,7 +310,7 @@ fn page(app: &mut App, dir: f32, extend: bool) {
 /// document; the view draws it (`App::marked`). Keys pressed while composing go to the IME, not
 /// `on_key`, so the selection is still the one the composition started from when it commits.
 pub fn on_ime(app: &mut App, ev: &Ime, tx: &mut Tx) -> bool {
-    if app.search.input.focused || app.other_field_focused() || app.dialog.is_some() {
+    if app.search.input.focused || app.other_field_focused() || app.dialog.is_some() || app.switcher.open || app.switcher.account_open {
         app.marked = None;
         return false;
     }
@@ -302,7 +318,7 @@ pub fn on_ime(app: &mut App, ev: &Ime, tx: &mut Tx) -> bool {
         return false;
     }
     match ev {
-        Ime::Preedit(text, cursor) => {
+        Ime::Preedit(text, cursor, _) => {
             app.marked = (!text.is_empty()).then(|| (text.clone(), cursor.map_or(text.len(), |c| c.1)));
         }
         Ime::Commit(text) => {
@@ -310,8 +326,23 @@ pub fn on_ime(app: &mut App, ev: &Ime, tx: &mut Tx) -> bool {
             app.ed.end_composition(text);
             app.marked = None;
         }
+        Ime::Select(range) => {
+            // Reconversion (Japanese 変換 on committed text): the input method takes the range back
+            let len = app.ed.text().len();
+            app.ed.set_selection(Sel::new(range.start.min(len), range.end.min(len)));
+            app.marked = None;
+        }
         Ime::Enabled => return false,
-        Ime::Disabled => app.marked = None,
+        Ime::Disabled => {
+            // The input method let go: on iOS the soft keyboard closed (a downward drag on the
+            // page, Hidden Keyboard). Stop marking the page as editing so the caret drops its
+            // `ime_cursor` and a later tap opens the keyboard again.
+            app.marked = None;
+            if cfg!(target_os = "ios") {
+                app.editing = false;
+                return false;
+            }
+        }
     }
     keyed(app, tx)
 }
@@ -330,13 +361,62 @@ pub struct LinkPress {
 /// How far (points) a press on a link may move and still open it.
 const LINK_SLOP: f32 = 4.0;
 
+/// A finger resting on the page before Rune decides what the touch is (`input::surface_drag`).
+#[derive(Clone, Copy)]
+pub struct TouchPress {
+    x: f32,
+    y: f32,
+    start_x: f32,
+    start_y: f32,
+    clicks: u32,
+    mods: rune::Mods,
+    /// The finger left the slop sideways: the surface is dragging (selecting text).
+    dragging: bool,
+}
+
 /// A press or drag on the surface. `Drag` is in surface points, scroll included.
 pub fn surface_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
     // a click in the page commits a rename (the web's blur)
     if d.phase == Phase::Down && app.renaming.is_some() {
         app.submit_rename(tx);
     }
-    let g = Gesture { phase: d.phase, x: d.x, y: d.y, start_x: d.start_x, start_y: d.start_y, clicks: d.clicks, mods: tx.mods(), primary: tx.button() == PointerButton::Primary };
+    let mods = tx.mods();
+    if d.touch() {
+        // A finger (`El::touch_drag_axis(true)` on the surface): a drag that starts mostly
+        // sideways drags the surface and selects text; mostly up or down, Rune pans the page
+        // and cancels the drag before any move. Hold the press until the touch resolves, so a
+        // scroll never moves the caret or opens the keyboard, and a tap places the caret where
+        // it landed when the finger lifts.
+        match d.phase {
+            Phase::Down => {
+                app.touch_press = Some(TouchPress { x: d.x, y: d.y, start_x: d.start_x, start_y: d.start_y, clicks: d.clicks, mods, dragging: false });
+            }
+            Phase::Move => {
+                let Some(p) = app.touch_press else { return };
+                if !p.dragging {
+                    app.touch_press = Some(TouchPress { dragging: true, ..p });
+                    let down = Gesture { phase: Phase::Down, x: p.x, y: p.y, start_x: p.start_x, start_y: p.start_y, clicks: p.clicks, mods: p.mods, primary: true };
+                    surface_gesture(app, &down, tx);
+                }
+                let mv = Gesture { phase: Phase::Move, x: d.x, y: d.y, start_x: p.start_x, start_y: p.start_y, clicks: p.clicks, mods, primary: true };
+                surface_gesture(app, &mv, tx);
+            }
+            Phase::Up => {
+                let Some(p) = app.touch_press.take() else { return };
+                if d.cancelled() {
+                    return;
+                }
+                if !p.dragging {
+                    let down = Gesture { phase: Phase::Down, x: p.x, y: p.y, start_x: p.start_x, start_y: p.start_y, clicks: p.clicks, mods: p.mods, primary: true };
+                    surface_gesture(app, &down, tx);
+                }
+                let up = Gesture { phase: Phase::Up, x: d.x, y: d.y, start_x: p.start_x, start_y: p.start_y, clicks: p.clicks, mods, primary: true };
+                surface_gesture(app, &up, tx);
+            }
+        }
+        return;
+    }
+    let g = Gesture { phase: d.phase, x: d.x, y: d.y, start_x: d.start_x, start_y: d.start_y, clicks: d.clicks, mods, primary: tx.button() == PointerButton::Primary };
     surface_gesture(app, &g, tx);
 }
 
@@ -377,6 +457,11 @@ pub fn surface_gesture(app: &mut App, d: &Gesture, tx: &mut Tx) {
                 app.link_press = Some(LinkPress { x: d.x, y: d.y, url, moved: false });
                 app.handled(tx);
                 return;
+            }
+            // Tapping the page gives the editor the input method (on iOS, the soft keyboard).
+            app.editing = true;
+            if cfg!(target_os = "ios") {
+                app.kb_reveal.set(true);
             }
             // On an image: the caret after its source, a double click selects the source.
             app.ed.mouse_down(&geo, x, y, d.clicks.max(1), m.shift);
@@ -439,23 +524,20 @@ impl App {
     }
 }
 
-pub fn checkbox_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, line: usize) {
-    if d.phase == Phase::Down {
-        app.close_search();
-        app.ed.toggle_todo(line);
-        app.handled(tx);
-    }
+pub fn checkbox_press(app: &mut App, tx: &mut Tx, line: usize) {
+    app.close_search();
+    app.ed.toggle_todo(line);
+    app.handled(tx);
 }
 
 /// A press on a collapsed link's pencil: the link expands for editing (`Editor::expand_link`), the
 /// caret at the end of its text (inside the brackets).
-pub fn pencil_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, text_end: usize) {
-    if d.phase == Phase::Down {
-        pencil_press(app, tx, text_end);
-    }
-}
 
 pub fn pencil_press(app: &mut App, tx: &mut Tx, text_end: usize) {
+    app.editing = true;
+    if cfg!(target_os = "ios") {
+        app.kb_reveal.set(true);
+    }
     app.close_search();
     app.link_press = None;
     app.pencil_hover = None;
@@ -484,15 +566,45 @@ pub fn link_text_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, key: &str, ox: f
 }
 
 /// A press on a heading's fold chevron (its gutter) or its "…" pill.
-pub fn fold_drag(app: &mut App, d: &mut Drag, tx: &mut Tx, line: usize) {
-    if d.phase == Phase::Down {
-        app.close_search();
-        app.ed.toggle_fold(line);
-        app.handled(tx);
-    }
+pub fn fold_press(app: &mut App, tx: &mut Tx, line: usize) {
+    app.close_search();
+    app.ed.toggle_fold(line);
+    app.handled(tx);
 }
 
 impl App {
+    /// Whether the page's caret should carry Rune's `ime_cursor` this frame. On the desktop it
+    /// always does (Rune lets a focused field win); on iOS the caret carrying `ime_cursor` is what
+    /// opens the soft keyboard, so it does only while the user is editing the note (`editing`)
+    /// and no field, dialog, folder picker or the tree has the keys.
+    pub fn caret_has_ime(&self) -> bool {
+        if cfg!(not(target_os = "ios")) {
+            return true;
+        }
+        self.editing
+            && self.dialog.is_none()
+            && !self.switcher.open
+            && !self.switcher.account_open
+            && !self.search.open
+            && !self.tree_focus
+            && !(self.find.open && self.find.input.focused)
+            && self.renaming.as_ref().is_none_or(|(_, f)| !f.focused)
+    }
+
+    /// iOS frame poll: once the soft keyboard is up and the page's caret was asked to stay in view
+    /// (a tap, typing, or the keyboard growing in `render::view`), scroll it above the keyboard.
+    pub fn caret_poll(app: &mut App, _t: f64, tx: &mut Tx) -> bool {
+        if !app.kb_reveal.get() || app.kb_inset.get() <= 0.0 {
+            return false;
+        }
+        app.kb_reveal.set(false);
+        if app.caret_has_ime() {
+            tx.scroll_into_view("caret");
+            return true;
+        }
+        false
+    }
+
     /// A text field other than the search dialog's has the keys (a dialog's, a rename).
     pub fn other_field_focused(&self) -> bool {
         self.dialog.as_ref().is_some_and(|d| d.typing()) || self.renaming.as_ref().is_some_and(|(_, f)| f.focused) || (self.find.open && self.find.input.focused)

@@ -154,11 +154,9 @@ fn more_button(open: bool) -> El {
         .center()
         .cursor(rune::Cursor::Pointer)
         .child(el().key("doc-more-dots").size(13.0, 3.0).child(dot(0)).child(dot(1)).child(dot(2)))
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.header_menu(tx);
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.header_menu(tx);
+            app.handled(tx);
         });
     if open { b.fill(c(TINT_ACTIVE)).hover(c(TINT_ACTIVE)) } else { b.hover(c(PAPER_2)) }
 }
@@ -166,10 +164,17 @@ fn more_button(open: bool) -> El {
 /// The ⋯ menu's items: Show / Hide History (disabled where there's no history, e.g. a local folder that isn't a
 /// Git repository), Show / Hide Authors (remote notes), Rename… and Delete… (as the row menu's; disabled for a
 /// read-only note), then a remote note's Copy Link and Open in Browser.
-pub fn header_popup(history: Option<bool>, authors: Option<bool>, editable: bool, links: bool) -> PopupMenu {
+pub fn header_popup(history: Option<bool>, authors: Option<bool>, editable: bool, links: bool, ios: bool, find: bool) -> PopupMenu {
     let mut m = PopupMenu::new().item(PopupItem::new("history", if history == Some(true) { "Hide History" } else { "Show History" }).enabled(history.is_some()));
     if let Some(on) = authors {
         m = m.item(PopupItem::new("authors", if on { "Hide Authors" } else { "Show Authors" }));
+    }
+    if ios {
+        m = m
+            .separator()
+            .item(PopupItem::new("find", "Find in Note…").enabled(find))
+            .item(PopupItem::new("insert-photo", "Insert Photo…").enabled(editable))
+            .item(PopupItem::new("insert-image", "Insert Image…").enabled(editable));
     }
     m = m.separator().item(PopupItem::new("rename", "Rename…").enabled(editable)).item(PopupItem::new("delete", "Delete…").enabled(editable));
     if links {
@@ -187,12 +192,16 @@ impl App {
         let authors = self.remote.is_some().then(|| self.show_authors());
         let editable = self.tree_editable() && !self.remote.as_ref().is_some_and(|r| r.read_only);
         let links = self.note_web_url(&rel).is_some();
+        self.editing = false;
         self.header_menu_open = true;
-        tx.popup_menu(header_popup(history, authors, editable, links), "doc-more", move |app: &mut App, picked, tx| {
+        tx.popup_menu(header_popup(history, authors, editable, links, cfg!(target_os = "ios"), true), "doc-more", move |app: &mut App, picked, tx| {
             app.header_menu_open = false;
             match picked {
                 Some("history") => app.toggle_history(tx),
                 Some("authors") => app.toggle_authors(tx),
+                Some("find") => app.open_find(tx),
+                Some("insert-photo") => crate::uploads::pick_photos_dialog(app, tx),
+                Some("insert-image") => crate::uploads::pick_images_dialog(app, tx),
                 Some("rename") => {
                     // the row's field: its folders open and the sidebar shown
                     let mut dir = path.parent();
@@ -265,11 +274,9 @@ fn burger() -> El {
         .radius(6.0)
         .hover(c(TINT_HOVER))
         .cursor(rune::Cursor::Pointer)
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.toggle_sidebar();
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.toggle_sidebar();
+            app.handled(tx);
         })
         .child(el().key("burger").size(14.0, 10.0).child(bar(0)).child(bar(1)).child(bar(2)))
 }
@@ -318,7 +325,7 @@ fn gh_source(url: String, rel: &str) -> El {
         .cursor(rune::Cursor::Pointer)
         .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
             if d.phase == Phase::Down {
-                app.launch(&url);
+                app.launch(&url, tx);
                 app.handled(tx);
             }
         })
@@ -390,7 +397,11 @@ pub fn view(app: &App, w: f32) -> El {
         }
         r = r.child(ps);
     }
-    r.child(crate::voice::ui::mic_button(app)).child(more_button(app.header_menu_open))
+    #[cfg(not(target_os = "ios"))]
+    {
+        r = r.child(crate::voice::ui::mic_button(app));
+    }
+    r.child(more_button(app.header_menu_open))
 }
 
 #[cfg(test)]
@@ -432,7 +443,7 @@ mod tests {
 
     #[test]
     fn the_more_menu_has_history_authors_rename_delete_and_links() {
-        let remote = header_popup(Some(true), Some(false), true, true);
+        let remote = header_popup(Some(true), Some(false), true, true, false, false);
         assert_eq!(remote, PopupMenu::new()
             .item(PopupItem::new("history", "Hide History"))
             .item(PopupItem::new("authors", "Show Authors"))
@@ -442,10 +453,16 @@ mod tests {
             .separator()
             .item(PopupItem::new("copy-link", "Copy Link"))
             .item(PopupItem::new("open-browser", "Open in Browser")));
-        let local = header_popup(None, None, true, false);
+        let local = header_popup(None, None, true, false, false, false);
         assert_eq!(local, PopupMenu::new().item(PopupItem::new("history", "Show History").enabled(false)).separator().item(PopupItem::new("rename", "Rename…")).item(PopupItem::new("delete", "Delete…")));
-        let read_only = header_popup(Some(false), Some(true), false, true);
+        let read_only = header_popup(Some(false), Some(true), false, true, false, true);
         assert!(!read_only.find("rename").unwrap().is_enabled() && !read_only.find("delete").unwrap().is_enabled());
         assert_eq!(read_only.find("authors").unwrap().title(), "Hide Authors");
+        let ios = header_popup(Some(false), None, true, false, true, true);
+        assert_eq!(ios.find("insert-photo").unwrap().title(), "Insert Photo…");
+        assert!(ios.find("insert-photo").unwrap().is_enabled());
+        assert_eq!(ios.find("insert-image").unwrap().title(), "Insert Image…");
+        let ios_read_only = header_popup(Some(false), None, false, false, true, true);
+        assert!(!ios_read_only.find("insert-photo").unwrap().is_enabled());
     }
 }

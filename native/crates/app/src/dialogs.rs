@@ -2,7 +2,7 @@
 //! a × close, a body, actions at the bottom right; a dimmed backdrop that closes it, Esc too. Their wording
 //! is the web app's. What they do is in `actions.rs`.
 
-use rune::{Drag, El, Phase, Shape, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{Drag, El, Phase, ScrollSpec, Shape, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 
 use crate::App;
 use crate::theme::*;
@@ -165,7 +165,7 @@ impl OpenChoice {
     pub fn label(self) -> &'static str {
         match self {
             OpenChoice::Folder => "Folder",
-            OpenChoice::NewFolder => "On this Mac",
+            OpenChoice::NewFolder => if cfg!(target_os = "ios") { "On this iPad" } else { "On this Mac" },
             OpenChoice::Remote => "URL",
             OpenChoice::NewRemote => "On a server",
             OpenChoice::GitHub => "GitHub repo",
@@ -445,7 +445,10 @@ pub fn button(label: &str, key: &str, kind: Btn, disabled: bool, f: Handler) -> 
         .border(1.0, border)
         .child(text(label.to_string()).key(format!("{key}-text")).font(TextStyle::new(if small { 12.5 } else { 13.0 }, crate::theme::wt(550.0)).lh(16.0)).color(ink));
     if !disabled {
-        b = b.hover(if kind == Btn::Red { c(RED_HOVER) } else if dark { c("#000000") } else { c(PAPER_2) }).on_drag(on_down(f));
+        b = b.hover(if kind == Btn::Red { c(RED_HOVER) } else if dark { c("#000000") } else { c(PAPER_2) }).on_press(move |app: &mut App, tx: &mut Tx| {
+            f(app, tx);
+            app.handled(tx);
+        });
     }
     b
 }
@@ -499,11 +502,9 @@ pub fn segmented(key: &str, options: &[(&str, &str)], value: &str, f: fn(&mut Ap
             .child(text(l.to_string()).key(format!("{key}-{v}-text")).font(TextStyle::new(12.5, if on { 600.0 } else { 500.0 }).lh(16.0)).color(c(if on { INK } else { INK_2 })));
         seg = if on { seg.fill(c(PAPER)).border(1.0, line()) } else { seg.hover(c(TINT_ACTIVE)) };
         if !on {
-            seg = seg.on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-                if d.phase == Phase::Down {
-                    f(app, &v2, tx);
-                    app.handled(tx);
-                }
+            seg = seg.on_press(move |app: &mut App, tx: &mut Tx| {
+                f(app, &v2, tx);
+                app.handled(tx);
             });
         }
         r = r.child(seg);
@@ -522,11 +523,9 @@ pub fn radios(key: &str, options: &[(&str, &str)], value: &str, f: fn(&mut App, 
             text(l.to_string()).key(format!("{key}-{v}-text")).font(TextStyle::new(13.5, 400.0).lh(18.0)).color(c(INK)),
         );
         if !on {
-            r = r.on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-                if d.phase == Phase::Down {
-                    f(app, &v2, tx);
-                    app.handled(tx);
-                }
+            r = r.on_press(move |app: &mut App, tx: &mut Tx| {
+                f(app, &v2, tx);
+                app.handled(tx);
             });
         }
         col_ = col_.child(r);
@@ -599,10 +598,10 @@ pub fn overlay(app: &App, vw: f32, vh: f32) -> Vec<El> {
         Dialog::DeleteAccount(d_) => delete_account_body(d_, bw),
         Dialog::OpenCode(o) => crate::opencode_ui::body(o, bw, vh),
     };
-    let backdrop = el().key("dlg-backdrop").absolute(0.0, 0.0).size(vw, vh).fill(c("#18181b").alpha(0.3)).on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
+    let backdrop = el().key("dlg-backdrop").absolute(0.0, 0.0).size(vw, vh).fill(c("#18181b").alpha(0.3)).on_background_press(|app: &mut App, tx: &mut Tx| {
         // the sign-in dialog closes only through its own buttons (and Escape, its Cancel), never a click outside;
         // nor does "Delete your account?" (the web's `backdrop: false`)
-        if d.phase == Phase::Down && !app.dialog.as_ref().is_some_and(|d| d.is_sign_in() || matches!(d, Dialog::DeleteAccount(_))) {
+        if !app.dialog.as_ref().is_some_and(|d| d.is_sign_in() || matches!(d, Dialog::DeleteAccount(_))) {
             app.close_dialog();
             app.handled(tx);
         }
@@ -614,7 +613,7 @@ pub fn overlay(app: &App, vw: f32, vh: f32) -> Vec<El> {
         .radius(4.0)
         .hover(c(PAPER_2))
         .shape(Shape::new().stroke(vec![[7.5, 7.5], [16.5, 16.5]], 1.4, c(MUTED)).stroke(vec![[16.5, 7.5], [7.5, 16.5]], 1.4, c(MUTED)))
-        .on_drag(on_down(Box::new(close)));
+        .on_press(|app: &mut App, _tx: &mut Tx| app.close_dialog());
     let head = row()
         .key("dlg-head")
         .w(w - 2.0)
@@ -637,7 +636,12 @@ pub fn overlay(app: &App, vw: f32, vh: f32) -> Vec<El> {
         // presses inside it don't reach the backdrop
         .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
         .child(head)
-        .child(col().key("dlg-body").w(w - 2.0).px(PAD).pt(14.0).pb(PAD).gap(14.0).children(body));
+        // The body scrolls when the software keyboard (or a short window) leaves it less room.
+        .child(
+            col().key("dlg-scroll").w(w - 2.0).max_h((vh - 48.0 - 62.0).max(120.0)).scroll(ScrollSpec { stick_bottom: false }).clip_soft(0.0).child(
+                col().key("dlg-body").w(w - 2.0).px(PAD).pt(14.0).pb(PAD).gap(14.0).children(body),
+            ),
+        );
     let center = col().key("dlg-center").absolute(0.0, 0.0).size(vw, vh).center().child(modal);
     vec![backdrop, center]
 }
@@ -695,7 +699,7 @@ fn welcome_body(title: &str, w: f32) -> Vec<El> {
         .color(c(INK))
         .w(w)
         .link(rune::Link::new(range, SELF_HOST_URL))
-        .on_link(|app: &mut App, url: &str, _tx: &mut Tx| app.launch(url));
+        .on_link(|app: &mut App, url: &str, tx: &mut Tx| app.launch(url, tx));
     vec![
         p(format!("Your notes live in “{title}”."), "welcome-where", w),
         // the key warning: the whole line bold
@@ -721,9 +725,14 @@ fn delete_account_body(d: &DeleteAccountDlg, w: f32) -> Vec<El> {
                 .child(text(".".to_string()).key("del-email-post").font(sz).color(c(INK))),
         );
     }
+    let sign_ins = if cfg!(target_os = "ios") {
+        "Your account and all its sign-ins, including Grim on this iPad and connected MCP apps"
+    } else {
+        "Your account and all its sign-ins, including Grim for Mac and connected MCP apps"
+    };
     let mut list = col().key("del-list").w(w).gap(2.0);
     for (n, line) in [
-        "Your account and all its sign-ins, including Grim for Mac and connected MCP apps",
+        sign_ins,
         "The workspaces you created, with their notes and history",
     ]
     .into_iter()
@@ -811,7 +820,7 @@ fn open_body(d: &OpenDlg, w: f32) -> Vec<El> {
     let mut kids: Vec<El> = Vec::new();
     let no_server = d.gh_servers.is_empty();
     match d.choice {
-        OpenChoice::Folder => kids.push(p("Open a folder of Markdown notes on this Mac.", "open-folder-text", pw)),
+        OpenChoice::Folder => kids.push(p(format!("Open a folder of Markdown notes on {}.", crate::this_device()), "open-folder-text", pw)),
         OpenChoice::Remote => {
             let placeholder = format!("{}app/…", d.server.as_deref().map_or_else(|| crate::actions::DEFAULT_SERVER.to_string(), |s| format!("{}/", s.trim_end_matches('/'))));
             kids.push(col().key("dlg-field").gap(6.0).child(label("URL", "dlg-label")).child(field("open-url", &d.url, &placeholder, 0, pw, crate::actions::submit_open)));
@@ -837,7 +846,7 @@ fn open_body(d: &OpenDlg, w: f32) -> Vec<El> {
                 ),
             );
             kids.push(col().key("dlg-field").gap(6.0).child(label("Name", "dlg-label")).child(field("open-name", &d.folder_name, "", 3, pw, crate::actions::submit_open)));
-            kids.push(hint("A new workspace on this Mac: a folder of Markdown notes.", "dlg-hint", pw));
+            kids.push(hint(format!("A new workspace on {}: a folder of Markdown notes.", crate::this_device()), "dlg-hint", pw));
         }
         OpenChoice::NewRemote => {
             kids.push(col().key("open-server").gap(6.0).child(label("Server", "open-server-label")).child(field("open-server-url", &d.server_url, crate::actions::DEFAULT_SERVER, 5, pw, crate::actions::submit_open)));
@@ -977,7 +986,7 @@ fn share_body(d: &ShareDlg, copied: Option<&str>, w: f32) -> Vec<El> {
     // the web's `.share-modal .modal-actions`: 20 pt above (14 of the body's gap, 6 here)
     if d.local.is_some() {
         let kids = vec![
-            hint("Give this prompt to an agent on this Mac. It reads and edits the notes in this folder directly; Grim shows its changes as they happen.", "share-local-hint", w).mb(4.0),
+            hint(format!("Give this prompt to an agent on {}. It reads and edits the notes in this folder directly; Grim shows its changes as they happen.", crate::this_device()), "share-local-hint", w).mb(4.0),
             prompt_button("share-prompt", true, crate::actions::copy_agent_prompt, copied),
         ];
         return vec![share_sec("share-local", "This folder", kids, w), done];

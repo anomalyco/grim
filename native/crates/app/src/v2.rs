@@ -1481,7 +1481,7 @@ mod tests {
         assert_eq!(prompt(&app).map(|p| (p.1, p.4)), Some(("Sign in to delete notes and folders. It's free.".into(), GuestAction::Delete("a.md".into()))));
         app.dialog = None;
         app.tree_focus = false;
-        app.add_images(vec![crate::uploads::NewImage::Png { name: "x.png".into(), bytes: vec![0u8; 4] }], 0, 0, &mut tx);
+        app.add_images(vec![crate::uploads::NewImage::Bytes { name: "x.png".into(), bytes: vec![0u8; 4] }], 0, 0, &mut tx);
         assert_eq!(prompt(&app).map(|p| p.1), Some("Sign in to add images. It's free.".into()));
         app.dialog = None;
         assert_eq!(tree(&m), before, "nothing was sent");

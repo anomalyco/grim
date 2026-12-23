@@ -2,7 +2,7 @@
 //! window with the open folder's notes as full paths, filtered and ranked as you type, as the web's
 //! (`src/client/filesearch.ts`, `.fs-modal`). The tree itself is never filtered.
 
-use rune::{Drag, El, Key, KeyEvent, Phase, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 
 use crate::App;
 use crate::files::{self, Entry};
@@ -11,7 +11,7 @@ use crate::theme::*;
 /// Rows shown at most (a big folder: type more to narrow it down).
 pub const LIMIT: usize = 200;
 const W: f32 = 600.0;
-const ROW: f32 = 28.0;
+const ROW: f32 = if cfg!(target_os = "ios") { 38.0 } else { 28.0 };
 /// The selected row: the app blue 18 % over the dialog's paper (`#fafaf9`), mixed in sRGB like the web's
 /// `color-mix(in srgb, var(--blue) 18%, var(--paper))`.
 const SELECTED: &str = "#dae5eb";
@@ -119,6 +119,7 @@ impl App {
         if self.root.is_none() || self.dialog.is_some() {
             return;
         }
+        self.editing = false;
         if self.search.open {
             self.search.input.anchor = 0;
             self.search.input.focus = self.search.input.text.len();
@@ -139,7 +140,7 @@ impl App {
     pub fn close_search(&mut self) {
         self.search.open = false;
         self.search.input.focused = false;
-        self.search.input.preedit = None;
+        self.search.input.cancel_composition();
     }
 
     /// Open the `i`th row's note: the dialog closes and the editor has the keys.
@@ -181,11 +182,9 @@ pub fn overlay(app: &App, vw: f32, vh: f32) -> Vec<El> {
     let soft = c("#18181b").alpha(0.07);
     let all = app.search_results();
     let shown: Vec<&String> = all.iter().take(LIMIT).collect();
-    let backdrop = el().key("fs-backdrop").absolute(0.0, 0.0).size(vw, vh).fill(c("#18181b").alpha(0.3)).on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-        if d.phase == Phase::Down {
-            app.close_search();
-            app.handled(tx);
-        }
+    let backdrop = el().key("fs-backdrop").absolute(0.0, 0.0).size(vw, vh).fill(c("#18181b").alpha(0.3)).on_background_press(|app: &mut App, tx: &mut Tx| {
+        app.close_search();
+        app.handled(tx);
     });
     // `.fs-field` 8 pt around a 32 pt field, 14 pt text, 8 pt inside
     let field = row().key("fs-field").w(w - 2.0).padding(8.0).child(
@@ -231,7 +230,6 @@ pub fn overlay(app: &App, vw: f32, vh: f32) -> Vec<El> {
         .border(1.0, line())
         .shadow(24.0, 64.0, c("#18181b").alpha(0.18))
         .clip_soft(0.0)
-        .on_drag(|_: &mut App, _: &mut Drag, _: &mut Tx| {})
         .child(field)
         .child(el().key("fs-rule").w(w - 2.0).h(1.0).fill(soft))
         .child(list);
@@ -267,10 +265,8 @@ fn item(i: usize, f: &str, selected: bool, w: f32) -> El {
         .radius(4.0)
         .child(t)
         .on_hover(move |app: &mut App| app.search.select(i))
-        .on_drag(move |app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.search_choose(i, tx);
-            }
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            app.search_choose(i, tx);
         });
     if selected { e.fill(c(SELECTED)) } else { e }
 }
@@ -288,11 +284,9 @@ pub fn button(w: f32) -> El {
         .fill(c(PAPER))
         .radius(6.0)
         .border(1.0, line())
-        .on_drag(|app: &mut App, d: &mut Drag, tx: &mut Tx| {
-            if d.phase == Phase::Down {
-                app.open_search();
-                app.handled(tx);
-            }
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            app.open_search();
+            app.handled(tx);
         })
         .child(text("Search files").key("search-label").font(TextStyle::new(13.5, 400.0).lh(18.0)).color(c(MUTED)).grow(1.0))
         .child(

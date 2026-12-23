@@ -430,7 +430,7 @@ fn read_callback(s: TcpStream, state: &str) -> Option<(String, TcpStream)> {
 /// Answer the browser's callback: "You're signed in — you can close this tab", or what went wrong.
 pub fn answer_callback(s: TcpStream, result: Result<&str, &str>) {
     match result {
-        Ok(who) => page(s, "200 OK", "You're signed in — you can close this tab.", &format!("Grim for Mac is signed in{}.", if who.is_empty() { String::new() } else { format!(" as {who}") })),
+        Ok(who) => page(s, "200 OK", "You're signed in — you can close this tab.", &format!("Grim is signed in{}.", if who.is_empty() { String::new() } else { format!(" as {who}") })),
         Err(e) => page(s, "200 OK", "Not signed in", &format!("{e}. You can close this tab and try again in the app.")),
     }
 }

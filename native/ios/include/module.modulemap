@@ -1,0 +1,13 @@
+module RuneViewBinary {
+    header "GrimRune.h"
+    export *
+    link framework "UIKit"
+    link framework "UniformTypeIdentifiers"
+    link framework "PhotosUI"
+    link framework "QuartzCore"
+    link framework "Metal"
+    link framework "CoreText"
+    link framework "CoreGraphics"
+    link framework "CoreFoundation"
+    link framework "Foundation"
+}

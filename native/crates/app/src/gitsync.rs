@@ -13,7 +13,9 @@ use std::time::Duration;
 use rune::Tx;
 
 use crate::App;
-use crate::dialogs::{Confirm, ConfirmKind, Dialog};
+#[cfg(not(target_os = "ios"))]
+use crate::dialogs::Confirm;
+use crate::dialogs::{ConfirmKind, Dialog};
 use crate::workspaces::WsRef;
 
 /// A commit waits this long after the app's last change (a remote note's room saves after a pause like it).
@@ -105,6 +107,7 @@ fn run(c: &mut Command) -> Result<String, String> {
 
 /// Whether `dir` is inside a Git work tree (`git rev-parse --show-toplevel`; a subfolder of a repository counts).
 /// Without a `.git` here or above, git isn't run at all.
+#[cfg(not(target_os = "ios"))]
 pub fn work_tree(dir: &Path) -> bool {
     crate::history::in_git_repo(dir) && git(dir).args(["rev-parse", "--show-toplevel"]).output().is_ok_and(|o| o.status.success())
 }
@@ -278,6 +281,7 @@ impl Committer {
 }
 
 /// The first-time dialog for the folder `root`.
+#[cfg(not(target_os = "ios"))]
 pub fn ask(root: PathBuf, repo: bool) -> Dialog {
     let (title, message, confirm, cancel) = if repo {
         (
@@ -314,15 +318,24 @@ impl App {
     /// A local folder was opened (at launch or switching): whether it's in a Git work tree, the first-time
     /// dialog for a folder the app hasn't seen, and its committer when automatic commits are on.
     pub fn local_opened(&mut self) {
-        let Some(root) = self.local_root() else {
+        // iOS has no git binary: folders are plain note folders (no first-run Git dialog, no commits).
+        #[cfg(target_os = "ios")]
+        {
+            self.git_repo = false;
             self.committer = None;
-            return;
-        };
-        self.git_repo = work_tree(&root);
-        if self.store.git_auto(&root).is_none() && (!self.headless || self.ask_git) && self.dialog.is_none() {
-            self.dialog = Some(ask(root.clone(), self.git_repo));
         }
-        self.start_committer();
+        #[cfg(not(target_os = "ios"))]
+        {
+            let Some(root) = self.local_root() else {
+                self.committer = None;
+                return;
+            };
+            self.git_repo = work_tree(&root);
+            if self.store.git_auto(&root).is_none() && (!self.headless || self.ask_git) && self.dialog.is_none() {
+                self.dialog = Some(ask(root.clone(), self.git_repo));
+            }
+            self.start_committer();
+        }
     }
 
     /// A committer for the open local folder when it's a repository with automatic commits on (else none).

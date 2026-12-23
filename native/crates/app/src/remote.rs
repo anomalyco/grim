@@ -442,11 +442,19 @@ fn same_account(prev: Option<&crate::workspaces::Server>, c: &Connected) -> bool
     }
 }
 
-/// `/usr/bin/open <url>` (one argument, no shell).
+/// `/usr/bin/open <url>` (one argument, no shell). On iOS the browser opens through Rune's
+/// `Tx::open_url` on the main thread instead (`App::open_browser`, `start_connect`).
+#[cfg(not(target_os = "ios"))]
 pub fn open_browser(url: &str) -> Result<(), String> {
     std::process::Command::new("/usr/bin/open").arg(url).status().map_err(|e| e.to_string()).and_then(|s| {
         if s.success() { Ok(()) } else { Err(format!("open failed ({s})")) }
     })
+}
+
+/// iOS has no `/usr/bin/open`; links go through `open_browser` (UIKit) and `App::launch`.
+#[cfg(target_os = "ios")]
+pub fn open_browser(_url: &str) -> Result<(), String> {
+    Err("not available on iOS".into())
 }
 
 /// The note tree from the server's list of paths, under the virtual root.
@@ -469,7 +477,7 @@ pub fn entries(root: &Path, list: &[String]) -> Vec<Entry> {
 
 pub use crate::wsock::ToSock;
 
-/// The WebSocket URL of a note's room.
+/// The WebSocket URL of a note's room./// The WebSocket URL of a note's room.
 pub fn ws_url(server: &str, id: &str, path: &str) -> String {
     format!("{}&path={}", workspace_ws_url(server, id), net::enc(path))
 }
@@ -1258,7 +1266,9 @@ impl App {
     /// workspace dialog says it itself. The newest flow wins; an older one finishing later is ignored.
     pub fn start_connect(&mut self, server: &str) {
         let Backend::Net(h) = &self.backend else { return };
-        let (h, opener) = (h.clone(), self.opener);
+        let h = h.clone();
+        #[cfg(not(target_os = "ios"))]
+        let opener = self.opener;
         self.cancel_connect();
         self.switcher.connect_gen += 1;
         let gen_ = self.switcher.connect_gen;
@@ -1272,10 +1282,15 @@ impl App {
         self.switcher.busy = Some(format!("Waiting for the browser to sign in to {host}…"));
         if !matches!(self.dialog, Some(crate::dialogs::Dialog::Open(_))) {
             self.close_switcher();
+            let message = if cfg!(target_os = "ios") {
+                format!("Continue in the sign-in sheet: sign in with Google there. This closes by itself once you're signed in to {host}.")
+            } else {
+                format!("Continue in your browser: sign in with Google there. This closes by itself once you're signed in to {host}.")
+            };
             self.dialog = Some(crate::dialogs::Dialog::Confirm(crate::dialogs::Confirm {
                 kind: crate::dialogs::ConfirmKind::SigningIn { server: server.to_string() },
                 title: "Sign in".into(),
-                message: format!("Continue in your browser: sign in with Google there. This closes by itself once you're signed in to {host}."),
+                message,
                 confirm: String::new(),
                 cancel: "Cancel".into(),
                 danger: false,
@@ -1294,7 +1309,24 @@ impl App {
                 h.update(move |app, tx| app.without_sign_in(gen_, &server, name, tx));
                 return;
             }
-            let r = connect_flow(&server, opener, CONNECT_WAIT, &cancel);
+            // iOS can't run `/usr/bin/open`: present an in-app SFSafariViewController on the main
+            // thread. The app stays foregrounded, so its loopback sign-in listener answers the
+            // browser's redirect while the sheet is open.
+            #[cfg(target_os = "ios")]
+            let open = {
+                let oh = h.clone();
+                move |url: &str| -> Result<(), String> {
+                    let (done, wait) = std::sync::mpsc::channel();
+                    let u = url.to_string();
+                    oh.update(move |_, _tx| {
+                        let _ = done.send(crate::ios_host::open_in_app(&u));
+                    });
+                    wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "opening the sign-in sheet timed out".to_string())?
+                }
+            };
+            #[cfg(not(target_os = "ios"))]
+            let open = opener;
+            let r = connect_flow(&server, open, CONNECT_WAIT, &cancel);
             h.update(move |app, tx| app.connected(gen_, &server, r, tx));
         });
     }
@@ -1304,6 +1336,8 @@ impl App {
         if let Some(c) = self.switcher.connect_cancel.take() {
             c.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        #[cfg(target_os = "ios")]
+        crate::ios_host::dismiss_in_app_browser();
         self.switcher.connect_gen += 1;
         self.switcher.busy = None;
         self.after_sign_in = None;
@@ -1361,6 +1395,8 @@ impl App {
         if gen_ != self.switcher.connect_gen {
             return;
         }
+        #[cfg(target_os = "ios")]
+        crate::ios_host::dismiss_in_app_browser();
         self.switcher.busy = None;
         self.switcher.connect_cancel = None;
         let mut here = self.remote.as_ref().filter(|x| x.api.server == server).map(|x| (x.ws.clone(), x.note.clone().or_else(|| self.pending_note.clone())));
@@ -1786,7 +1822,7 @@ impl App {
         if self.no_workspaces && self.remote.is_none() && self.root.is_none() {
             return Some((
                 "No workspaces".into(),
-                "Open a folder on this Mac, or sign in to see your workspaces.".into(),
+                format!("Open a folder on {}, or sign in to see your workspaces.", crate::this_device()),
                 vec![Fix::OpenFolder, Fix::SignIn],
             ));
         }
@@ -3469,7 +3505,7 @@ fn demo_media(app: &mut App, server: &str) {
     app.open_remote(server.into(), "team".into(), "Team".into(), Some("Trips/Lisbon.md".into()), &mut tx);
     m.borrow_mut().hold_uploads = true;
     let end = app.ed.text().len();
-    app.add_images(vec![crate::uploads::NewImage::Png { name: "image.png".into(), bytes: demo_picture(40, 20) }], end, end, &mut tx);
+    app.add_images(vec![crate::uploads::NewImage::Bytes { name: "image.png".into(), bytes: demo_picture(40, 20) }], end, end, &mut tx);
     app.follow_link("budget", &mut tx);
 }
 
@@ -4588,11 +4624,11 @@ mod tests {
 
         // a failed upload says so; a read-only note takes none
         m.borrow_mut().hold_uploads = true;
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: Vec::new() }], 0, 0, &mut tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: Vec::new() }], 0, 0, &mut tx);
         app.finish_mock_uploads(&mut tx);
         assert_eq!(app.toast(), Some("Couldn't upload image.png: the file is empty"));
         app.remote.as_mut().unwrap().read_only = true;
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
         assert_eq!(app.toast(), Some("This note is read-only."));
         assert!(app.uploads.is_empty());
         crate::rimages::set_fake(None);
@@ -4605,7 +4641,7 @@ mod tests {
         let mut tx = Tx::default();
         app.open_remote("https://up2.example".into(), "team".into(), "Team".into(), Some("a.md".into()), &mut tx);
         m.borrow_mut().hold_uploads = true;
-        app.add_images(vec![NewImage::Png { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
+        app.add_images(vec![NewImage::Bytes { name: "image.png".into(), bytes: png(2, 2) }], 0, 0, &mut tx);
         app.open_note(app.root.clone().unwrap().join("b.md"), &mut tx);
         app.finish_mock_uploads(&mut tx);
         assert_eq!(app.ed.text(), "b\n");
